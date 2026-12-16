@@ -1,0 +1,57 @@
+# File: .gitignore
+# Repository hygiene for cheap_arm_act (vla_arm_nodes)
+
+# ROS 2 build & runtime artifacts
+build/
+install/
+log/
+
+# Python caches, test artifacts & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# PlatformIO / ESP-IDF embedded firmware build artifacts
+.pio/
+firmware/.pio/
+firmware/managed_components/
+firmware/sdkconfig.old
+
+# Datasets & atomic capture staging
+dataset_raw/
+lerobot_dataset/
+_staging/
+**/_staging/
+
+# Model weights, training runs & ONNX exports (keep models/.gitkeep)
+act_outputs/
+*.pt
+*.pth
+*.onnx
+*.onnx.data
+*.engine
+*.trt
+!src/vla_arm_nodes/models/.gitkeep
+
+# Generated sanity grids & runtime logs
+aug_sanity_grid.png
+verify_sanity_grid.png
+*.log
+
+# Local environment overrides & OS/editor clutter
+.env
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

@@ -1,0 +1,110 @@
+{
+  "arm": {
+    "num_joints": 4,
+    "joint_names": [
+      "base",
+      "shoulder",
+      "elbow",
+      "gripper"
+    ],
+    "home_pose": [
+      90,
+      90,
+      90,
+      0
+    ],
+    "joint_min": [
+      0,
+      15,
+      10,
+      0
+    ],
+    "joint_max": [
+      180,
+      165,
+      170,
+      90
+    ],
+    "fps": 25,
+    "servo_speed_deg_per_s": 600.0,
+    "velocity_safety_factor": 0.5,
+    "max_step_per_tick": [
+      12,
+      12,
+      12,
+      15
+    ],
+    "pwm_min_us": 1000,
+    "pwm_max_us": 2000,
+    "pwm_freq_hz": 50,
+    "key_map": {
+      "w": [
+        1,
+        10
+      ],
+      "s": [
+        1,
+        -10
+      ],
+      "a": [
+        0,
+        10
+      ],
+      "d": [
+        0,
+        -10
+      ],
+      "i": [
+        2,
+        10
+      ],
+      "k": [
+        2,
+        -10
+      ],
+      "j": [
+        3,
+        15
+      ],
+      "l": [
+        3,
+        -15
+      ]
+    }
+  },
+  "serial": {
+    "port": "/dev/ttyUSB0",
+    "baudrate": 115200,
+    "timeout_s": 0.05,
+    "write_timeout_s": 0.05,
+    "reconnect_min_s": 0.1,
+    "reconnect_max_s": 1.0,
+    "heartbeat_interval_s": 0.15,
+    "mcu_watchdog_timeout_ms": 500
+  },
+  "camera": {
+    "source": "http://192.168.3.105:8081",
+    "width": 352,
+    "height": 288,
+    "fps": 25,
+    "buffer_size": 1,
+    "open_timeout_ms": 2000,
+    "read_timeout_ms": 1000,
+    "reconnect_min_s": 0.1,
+    "reconnect_max_s": 1.0,
+    "max_frame_age_s": 0.35
+  },
+  "control": {
+    "ros_topic": "servo_angles",
+    "startup_grace_period_s": 3.0,
+    "camera_timeout_s": 1.2,
+    "ai_timeout_s": 1.0,
+    "n_obs_steps": 1,
+    "chunk_size": 15,
+    "model_path": "src/vla_arm_nodes/models/cheap_arm_act.onnx",
+    "dataset_raw_dir": "dataset_raw",
+    "lerobot_dataset_dir": "lerobot_dataset",
+    "device": "auto",
+    "intra_op_num_threads": 4
+  }
+}

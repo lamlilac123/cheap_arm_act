@@ -1,0 +1,45 @@
+# File: pyproject.toml
+
+[tool.pytest.ini_options]
+pythonpath = ["src/vla_arm_nodes", "."]
+testpaths = ["src/vla_arm_nodes/test"]
+addopts = "-ra --strict-markers"
+markers = [
+    "ros: Tests requiring ROS 2 (rclpy) runtime.",
+    "gpu: Tests requiring CUDA GPU hardware.",
+    "hil: Hardware-in-the-loop tests requiring physical ESP32 and IP camera.",
+    "slow: Slower pipeline or smoke tests.",
+]
+
+[tool.coverage.run]
+source = ["src/vla_arm_nodes/vla_arm_nodes"]
+branch = false
+omit = [
+    "*/test/*",
+    "*/launch/*",
+    "*/setup.py",
+]
+
+[tool.coverage.report]
+fail_under = 75
+show_missing = true
+skip_empty = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "\\.\\.\\.",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+exclude = [
+    "build",
+    "install",
+    "log",
+    ".hypothesis",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+]

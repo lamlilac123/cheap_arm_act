@@ -1,0 +1,18 @@
+# File: docker-compose.hw.yml
+# Hardware Overlay: ESP32 USB-Serial + host networking for smartphone IP camera & ROS 2 DDS
+# Usage: docker compose -f docker-compose.yml -f docker-compose.hw.yml up -d
+
+services:
+  vla_arm:
+    network_mode: host
+    ipc: host
+    group_add:
+      - dialout
+      - plugdev
+    devices:
+      - "${SERIAL_PORT:-/dev/ttyUSB0}:${SERIAL_PORT:-/dev/ttyUSB0}"
+    environment:
+      - ROS_DOMAIN_ID=42
+      - ROS_LOCALHOST_ONLY=1
+      - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+      - VLA_ARM_SERIAL_PORT=${SERIAL_PORT:-/dev/ttyUSB0}

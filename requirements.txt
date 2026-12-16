@@ -1,0 +1,20 @@
+# File: requirements.txt
+# Pinned Python dependencies for cheap_arm_act (vla_arm_nodes)
+# Single Source of Truth: project_blueprint.txt v2.0
+
+# Core Runtime, Vision, Serial, ONNX Inference & Dataset Pipeline
+numpy==1.26.4
+opencv-python-headless==4.10.0.84
+pyserial==3.5
+onnxruntime==1.19.2
+onnx==1.16.2
+pyarrow==17.0.0
+pydantic==2.9.2
+matplotlib==3.9.2
+
+# Dev, Offline 4-Tier Testing, Linting & Static Type Checking
+pytest==8.3.3
+pytest-cov==5.0.0
+hypothesis==6.112.1
+ruff==0.6.9
+mypy==1.11.2

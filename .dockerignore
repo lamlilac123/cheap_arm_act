@@ -1,0 +1,58 @@
+# File: .dockerignore
+# Keep Docker build context minimal and reproducible
+
+# Version control & IDE metadata
+.git/
+.github/
+.gitignore
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ROS 2 workspace build artifacts
+build/
+install/
+log/
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# PlatformIO / ESP-IDF build artifacts
+.pio/
+firmware/.pio/
+firmware/managed_components/
+
+# Datasets, atomic staging buffers & logs
+dataset_raw/
+lerobot_dataset/
+_staging/
+**/_staging/
+*.log
+
+# Training checkpoints, exported models & diagnostic media
+act_outputs/
+*.pt
+*.pth
+*.onnx
+*.onnx.data
+*.engine
+*.trt
+*.parquet
+*.mp4
+*.avi
+aug_sanity_grid.png
+verify_sanity_grid.png

@@ -1,0 +1,29 @@
+# File: docker-compose.yml
+# Base Dev & Offline CI Stack (zero hardware devices or GPU reservations)
+
+services:
+  vla_arm:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dev
+      args:
+        USERNAME: devuser
+        USER_UID: ${USER_UID:-1000}
+        USER_GID: ${USER_GID:-1000}
+    image: cheap_arm_act:dev
+    container_name: cheap_arm_act_dev
+    user: "${USER_UID:-1000}:${USER_GID:-1000}"
+    working_dir: /workspace
+    volumes:
+      - .:/workspace:rw
+    environment:
+      - ROS_DOMAIN_ID=42
+      - ROS_LOCALHOST_ONLY=1
+      - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/workspace/src/vla_arm_nodes
+      - VLA_ARM_CONFIG_PATH=${VLA_ARM_CONFIG_PATH:-/workspace/src/vla_arm_nodes/config/robot_config.json}
+    stdin_open: true
+    tty: true
+    command: ["sleep", "infinity"]
