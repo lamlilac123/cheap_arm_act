@@ -1,6 +1,6 @@
 # `cheap_arm_act` (`vla_arm_nodes`)
 
-![Offline CI](https://github.com/lamlilac123/aisiba/actions/workflows/ci.yml/badge.svg)
+![Offline CI](https://github.com/lamlilac123/cheap_arm_act/actions/workflows/ci.yml/badge.svg)
 
 **An ultra-low-cost (<$15 / ~315k VND), reproducible, production-engineered introduction to Vision-Language-Action (VLA) and Action Chunking with Transformers (ACT) robotics.**
 
@@ -107,7 +107,7 @@ All developer, testing, and deployment workflows run inside reproducible ROS 2 H
 ### 1. Offline Verification (No Hardware Required)
 
 ```bash
-git clone https://github.com/lamlilac123/aisiba.git cheap_arm_act && cd cheap_arm_act
+git clone https://github.com/lamlilac123/cheap_arm_act.git cheap_arm_act && cd cheap_arm_act
 make dev-check        # Builds container, compiles ROS 2 pkg, runs ruff + mypy + 4-tier pytest
 ```
 
