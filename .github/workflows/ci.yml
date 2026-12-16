@@ -39,6 +39,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Resolve runner UID and GID
+        run: |
+          echo "USER_UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "USER_GID=$(id -g)" >> "$GITHUB_ENV"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -52,21 +57,25 @@ jobs:
           tags: cheap_arm_act:ci
           build-args: |
             USERNAME=devuser
-            USER_UID=1000
-            USER_GID=1000
+            USER_UID=${{ env.USER_UID }}
+            USER_GID=${{ env.USER_GID }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Lint & Format Check (ruff)
         run: |
           docker run --rm \
+            --user "${USER_UID}:${USER_GID}" \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
+            -e RUFF_CACHE_DIR=/tmp/.ruff_cache \
             cheap_arm_act:ci \
             ruff check .
           docker run --rm \
+            --user "${USER_UID}:${USER_GID}" \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
+            -e RUFF_CACHE_DIR=/tmp/.ruff_cache \
             cheap_arm_act:ci \
             ruff format --check .
 
@@ -77,8 +86,10 @@ jobs:
             [ -d "src/vla_arm_nodes/vla_arm_nodes" ] && TARGETS="${TARGETS} src/vla_arm_nodes/vla_arm_nodes"
             [ -d "scripts" ] && TARGETS="${TARGETS} scripts"
             docker run --rm \
+              --user "${USER_UID}:${USER_GID}" \
               -v "${{ github.workspace }}:/workspace" \
               -w /workspace \
+              -e MYPY_CACHE_DIR=/tmp/.mypy_cache \
               -e PYTHONPATH=/workspace/src/vla_arm_nodes:/workspace \
               cheap_arm_act:ci \
               mypy --ignore-missing-imports --explicit-package-bases ${TARGETS}
@@ -90,18 +101,20 @@ jobs:
         run: |
           if [ -f "src/vla_arm_nodes/package.xml" ]; then
             docker run --rm \
+              --user "${USER_UID}:${USER_GID}" \
               -v "${{ github.workspace }}:/workspace" \
               -w /workspace \
               -e ROS_DOMAIN_ID=42 \
               -e ROS_LOCALHOST_ONLY=1 \
               -e RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
               -e PYTHONPATH=/workspace/src/vla_arm_nodes:/workspace \
+              -e VLA_ARM_CONFIG_PATH=/workspace/src/vla_arm_nodes/config/robot_config.json \
               cheap_arm_act:ci \
               bash -eo pipefail -c '
                 colcon build --symlink-install --packages-select vla_arm_nodes
                 source /workspace/install/setup.bash
                 if [ -d "src/vla_arm_nodes/test" ]; then
-                  pytest -v --cov=vla_arm_nodes --cov-report=term-missing --cov-fail-under=75 src/vla_arm_nodes/test
+                  pytest -v -o cache_dir=/tmp/.pytest_cache --cov=vla_arm_nodes --cov-report=term-missing --cov-fail-under=75 src/vla_arm_nodes/test
                 fi
               '
           else

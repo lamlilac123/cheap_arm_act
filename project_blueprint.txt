@@ -1,16 +1,16 @@
 ================================================================================
 MASTER SYSTEM BLUEPRINT: cheap_arm_act (vla_arm_nodes)
 Archetype: 5 - Physical AI / Robotics (Low-Cost 4-DOF VLA/ACT Robot Arm)
-Version: 3.2 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: IP-CAM VIA ROBOT_CONFIG)
+Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & BOM <$15)
 ================================================================================
 
 1. PROJECT SCOPE & MEASURABLE ACCEPTANCE CRITERIA [CORE]
-- Objective: Build a reproducible, community-ready, ultra-low-cost (<$30) 4-DOF
-  robotic manipulator capable of end-to-end Vision-Language-Action / Action
-  Chunking with Transformers (ACT) imitation learning using a laptop CPU,
-  ESP32 (pure ESP-IDF/FreeRTOS), 4x SG90 micro servos, and a smartphone IP
-  camera stream (configured solely in `robot_config.json`, default
-  "http://192.168.3.105:8081" @ 25 fps).
+- Objective: Build a reproducible, community-ready, ultra-low-cost (<$15 / ~315k VND
+  excluding existing smartphone and external 5V servo supply) 4-DOF robotic
+  manipulator capable of end-to-end Vision-Language-Action / Action Chunking with
+  Transformers (ACT) imitation learning using a laptop CPU, ESP32 (pure
+  ESP-IDF/FreeRTOS), 4x SG90 micro servos, and a smartphone IP camera stream
+  (configured solely in `robot_config.json`, default "http://192.168.3.105:8081" @ 25 fps).
 - Operational Environment: Indoor tabletop workspace (cardboard/mat base with
   surface creases, uneven indoor ambient lighting, soft shadows, and Wi-Fi
   MJPEG/RTSP jitter from the smartphone IP camera).
@@ -74,17 +74,16 @@ Version: 3.2 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: IP-CAM VIA ROBOT_
   * Sensors & Actuators:
     - Actuators: 4x Micro Servo SG90 9g 180-deg (`4.8V-5V`, `1.8 kg*cm` torque, unloaded speed
       `60 deg / 0.1s = 600 deg/s`, `50 Hz` PWM `20,000 us` period, 14-bit LEDC resolution
-      `0..16383`, default pulse width `PWM_MIN_US = 1000` for `0 deg` to `PWM_MAX_US = 2000`
+      `0..16383`, calibrated hardware pulse width `PWM_MIN_US = 500` for `0 deg` to `PWM_MAX_US = 2500`
       for `180 deg`, configurable in `robot_config.json`). Open-loop (no hardware encoders).
     - IP Camera Only: Smartphone HTTP/RTSP IP camera URL (`source` in `robot_config.json` MUST be
       a valid URL string, default `"http://192.168.3.105:8081"`, `25 fps`). Local USB webcams
       (`cam 0` / `/dev/video0`) are explicitly disallowed. Canonical model resolution `352 x 288` (`W x H`) @ `25 Hz`.
   * Electrical & Power Budget:
     - ESP32 logic rail powered via USB `5V -> 3.3V` onboard LDO.
-    - Servo power rail MUST use a dedicated external `5V >= 3A` (or `5V 2.5A+` + `1000 uF`
-      bulk electrolytic capacitor across `5V/GND`) buck regulator connected to servo red/brown
-      wires with **common GND** tied to ESP32 GND (never draw multi-servo stall current from
-      the ESP32 `3V3` or weak USB pin).
+    - Never draw multi-servo stall current from the ESP32 `3V3` pin or a weak USB port.
+      Supply the expansion board servo rail with a dedicated external `5V` supply rated for
+      combined servo stall current with **common GND** tied to ESP32 GND.
 
 3. SYSTEM ARCHITECTURE, DATA FLOW & IMMUTABLE CONSTANTS REGISTRY [CORE]
 [End-to-End Pipeline Diagram]
@@ -138,7 +137,7 @@ Version: 3.2 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: IP-CAM VIA ROBOT_
   * `{"w": [1, 10], "s": [1, -10], "a": [0, 10], "d": [0, -10], "i": [2, 10], "k": [2, -10], "j": [3, 15], "l": [3, -15]}`
 - Wire Protocol Constants:
   * `PACKET_HEADER = 0xAA`, `PACKET_SIZE = 6`, `CRC8_POLY = 0x07`, `CRC8_INIT = 0x00`
-  * `PWM_FREQ_HZ = 50`, `PWM_RESOLUTION_BITS = 14`, `PWM_MIN_US = 1000`, `PWM_MAX_US = 2000`
+  * `PWM_FREQ_HZ = 50`, `PWM_RESOLUTION_BITS = 14`, `PWM_MIN_US = 500`, `PWM_MAX_US = 2500`
 - Watchdog & Timing Constants:
   * `STARTUP_GRACE_PERIOD_S = 3.0`
   * `CAMERA_TIMEOUT_S = 1.2`
@@ -176,8 +175,7 @@ Version: 3.2 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: IP-CAM VIA ROBOT_
     - `joint_min[i] <= home_pose[i] <= joint_max[i]` for all `i`
     - `1 <= max_step_per_tick[i] <= floor(servo_speed_deg_per_s / fps)` for all `i`
     - `pwm_min_us < pwm_max_us` within `[400, 2600]`
-    - `key_map` keys cannot collide with reserved control keys `{"
-", "", " ", "q", "r", "1", "2", "3", "4", "+", "-", "="}`
+    - `key_map` keys cannot collide with reserved control keys `{"\n", "\r", " ", "q", "r", "1", "2", "3", "4", "+", "-", "="}`
 - Locked Core Module Signatures (Exact API contract for downstream sessions):
   * `config_schema.py`:
     - `load_config(path: str | Path | None = None, overrides: dict[str, Any] | None = None) -> RobotConfig`
@@ -248,8 +246,7 @@ Version: 3.2 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: IP-CAM VIA ROBOT_
   * Controlling TTY capture on Linux: open `/dev/tty` (`os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)`)
     first with fallback to `sys.stdin` so keyboard input and interactive `[y/N]` + `mode` prompts work
     reliably under `ros2 launch` (`emulate_tty=True`), restoring terminal state in `finally`.
-  * Atomic capture to `dataset_raw/_staging/take_<ms>/` toggled via **both** `Enter` (``/`
-`) and `Space` (`" "`)
+  * Atomic capture to `dataset_raw/_staging/take_<ms>/` toggled via **both** `Enter` (`\r`/`\n`) and `Space` (`" "`)
     (`350 ms` debounce), writing frames/rows asynchronously via bounded `Queue(maxsize=512)`, dropping frame-state
     pairs only when frame age exceeds `camera.max_frame_age_s` (`0.35 s` / `350 ms` for Wi-Fi IP cameras, flagging skew > `20.0 ms`),
     flushing writer queue on stop, prompting `[y/N]` + task `mode` label, and moving atomically to

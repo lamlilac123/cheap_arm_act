@@ -1,5 +1,7 @@
 # `cheap_arm_act` (`vla_arm_nodes`)
 
+![Offline CI](https://github.com/lamlilac123/aisiba/actions/workflows/ci.yml/badge.svg)
+
 **An ultra-low-cost (<$15 / ~315k VND), reproducible, production-engineered introduction to Vision-Language-Action (VLA) and Action Chunking with Transformers (ACT) robotics.**
 
 Train an end-to-end visuomotor policy on a free Kaggle GPU and deploy it inside a **25.0 Hz** (`40.0 ms` period) deterministic ROS 2 control loop on a standard laptop CPU (`~25 ms` / `40 Hz` ONNX inference throughput). The system controls a DIY laser-cut wooden 4-DOF SG90 robot arm over a CRC-8 protected binary serial link to a pure **ESP-IDF / FreeRTOS** ESP32 controller, using a smartphone running **IP Camera Lite** as its sole vision sensor.
@@ -48,7 +50,7 @@ Train an end-to-end visuomotor policy on a free Kaggle GPU and deploy it inside 
 * **Hexagonal Architecture (Ports & Adapters):** Core modules (`config_schema.py`, `protocol.py`, `arm_controller.py`, `policy_runner.py`) have **zero imports** of `rclpy`, `serial`, `cv2.imshow`, or `torch`, enabling 100% offline deterministic testing.
 * **Dual-Side Defense-in-Depth Safety:**
   * **Host:** Per-tick velocity clamping (`[12, 12, 12, 15]` deg/tick), workspace bounds clamping, `NaN`/`Inf` rejection, `3.0 s` startup grace period, `1.2 s` camera / `1.0 s` AI watchdogs (`hold_position()`), and `150 ms` keepalive heartbeats.
-  * **MCU (ESP32):** Pure **ESP-IDF HAL + FreeRTOS** task pinned to Core 1, 14-bit LEDC PWM (`50 Hz`), CRC-8 sliding-window `0xAA` resync, and a `500 ms` hardware watchdog that **freezes current PWM duty** (never snapping to `0 deg`) and blinks `GPIO_NUM_2` at `5 Hz`.
+  * **MCU (ESP32):** Pure **ESP-IDF HAL + FreeRTOS** task pinned to Core 1, 14-bit LEDC PWM (`50 Hz`, `500–2500 us`), CRC-8 sliding-window `0xAA` resync, and a `500 ms` hardware watchdog that **freezes current PWM duty** (never snapping to `0 deg`) and blinks `GPIO_NUM_2` at `5 Hz`.
 * **Zero Train-Serve Skew:** Normalization statistics (`state_mean/std`, `action_mean/std`) and input geometry (`352x288`, `RGB`) are computed exclusively on the training split and embedded directly into ONNX `metadata_props`.
 
 ---
@@ -75,10 +77,10 @@ Train an end-to-end visuomotor policy on a free Kaggle GPU and deploy it inside 
 
 | Signal / Joint | ESP32 GPIO | Peripheral / Channel | Default Range (deg) | Default Home (deg) |
 | --- | --- | --- | --- | --- |
-| **Joint 0 (Base)** | `GPIO_NUM_14` | `LEDC_CHANNEL_0` (50 Hz, 14-bit) | `[0, 180]` | `90` |
-| **Joint 1 (Shoulder)** | `GPIO_NUM_27` | `LEDC_CHANNEL_1` (50 Hz, 14-bit) | `[15, 165]` | `90` |
-| **Joint 2 (Elbow)** | `GPIO_NUM_26` | `LEDC_CHANNEL_2` (50 Hz, 14-bit) | `[10, 170]` | `90` |
-| **Joint 3 (Gripper)** | `GPIO_NUM_25` | `LEDC_CHANNEL_3` (50 Hz, 14-bit) | `[0, 90]` | `0` |
+| **Joint 0 (Base)** | `GPIO_NUM_14` | `LEDC_CHANNEL_0` (`50 Hz`, 14-bit, `500–2500 us`) | `[0, 180]` | `90` |
+| **Joint 1 (Shoulder)** | `GPIO_NUM_27` | `LEDC_CHANNEL_1` (`50 Hz`, 14-bit, `500–2500 us`) | `[15, 165]` | `90` |
+| **Joint 2 (Elbow)** | `GPIO_NUM_26` | `LEDC_CHANNEL_2` (`50 Hz`, 14-bit, `500–2500 us`) | `[10, 170]` | `90` |
+| **Joint 3 (Gripper)** | `GPIO_NUM_25` | `LEDC_CHANNEL_3` (`50 Hz`, 14-bit, `500–2500 us`) | `[0, 90]` | `0` |
 | **Status LED** | `GPIO_NUM_2` | Onboard Blue LED (ON = Active, 5 Hz = WDT Hold) | — | — |
 | **Host Serial Link** | `UART_NUM_0` | USB-UART (`115200 baud`, 8N1) | — | — |
 
@@ -156,22 +158,13 @@ In a Kaggle notebook (GPU T4/P100), upload `step4_train_act.py` and your `lerobo
 Sanity gate first (3 episodes, augmentation off, target ValMAE < 1.5 deg):
 
 ```bash
-!python3 /kaggle/working/step4_train_act.py \
-  --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset \
-  --output-dir /kaggle/working/overfit_out \
-  --onnx-out /kaggle/working/cheap_arm_act_overfit.onnx \
-  --overfit-n 3 \
-  --cache-in-ram
+!python3 /kaggle/working/step4_train_act.py   --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset   --output-dir /kaggle/working/overfit_out   --onnx-out /kaggle/working/cheap_arm_act_overfit.onnx   --overfit-n 3   --cache-in-ram
 ```
 
 Then the full training run:
 
 ```bash
-!python3 /kaggle/working/step4_train_act.py \
-  --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset \
-  --output-dir /kaggle/working/act_outputs \
-  --onnx-out /kaggle/working/cheap_arm_act.onnx \
-  --cache-in-ram
+!python3 /kaggle/working/step4_train_act.py   --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset   --output-dir /kaggle/working/act_outputs   --onnx-out /kaggle/working/cheap_arm_act.onnx   --cache-in-ram
 ```
 
 | Flag | Default | Meaning |
@@ -249,6 +242,7 @@ SG90 hobby servos **do not report their angle back**, so the system never observ
 ```text
 cheap_arm_act/
 ├── project_blueprint.txt                 # Locked Master System Blueprint (SSOT)
+├── README.md                             # Community "Intro to Low-Cost VLA" guide & architecture docs
 ├── Dockerfile                            # Multi-stage ROS 2 Humble image (base/dev/builder/runtime)
 ├── docker-compose.yml                    # Offline Dev & CI stack (service: vla_arm)
 ├── docker-compose.hw.yml                 # Hardware overlay (/dev/ttyUSB0, host network for IP camera)

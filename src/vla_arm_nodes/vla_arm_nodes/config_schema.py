@@ -27,8 +27,8 @@ SERVO_SPEED_DEG_PER_S: float = 600.0
 VELOCITY_SAFETY_FACTOR: float = 0.5
 DEFAULT_MAX_STEP_PER_TICK: list[int] = [12, 12, 12, 15]
 PWM_FREQ_HZ: int = 50
-PWM_MIN_US: int = 1000
-PWM_MAX_US: int = 2000
+PWM_MIN_US: int = 500
+PWM_MAX_US: int = 2500
 
 DEFAULT_CAMERA_URL: str = "http://192.168.3.105:8081"
 ALLOWED_CAMERA_SCHEMES: tuple[str, ...] = ("http", "https", "rtsp", "rtmp")

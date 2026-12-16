@@ -34,8 +34,8 @@
       12,
       15
     ],
-    "pwm_min_us": 1000,
-    "pwm_max_us": 2000,
+    "pwm_min_us": 500,
+    "pwm_max_us": 2500,
     "pwm_freq_hz": 50,
     "key_map": {
       "w": [
