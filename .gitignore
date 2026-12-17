@@ -55,3 +55,5 @@ verify_sanity_grid.png
 *.swo
 .DS_Store
 Thumbs.db
+
+lerobot_dataset.zip
