@@ -47,7 +47,7 @@ STATE_INPUT_NAME: str = "observation.state"
 ACTION_OUTPUT_NAME: str = "action"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class InferenceResult:
     """Immutable output snapshot produced by a single ACT ONNX forward pass."""
 
@@ -57,7 +57,9 @@ class InferenceResult:
     valid: bool
 
     def __post_init__(self) -> None:
-        arr = np.asarray(self.action_chunk, dtype=np.float32)
+        arr = self.action_chunk
+        if not isinstance(arr, np.ndarray) or arr.dtype != np.float32:
+            arr = np.asarray(arr, dtype=np.float32)
         if arr.flags.writeable:
             arr = arr.copy()
             arr.setflags(write=False)
@@ -278,10 +280,33 @@ class ACTPolicyRunner:
             (self.chunk_size, self.num_joints),
             dtype=np.float32,
         )
+        self._finite_scratch: np.ndarray = np.empty(
+            (self.chunk_size, self.num_joints),
+            dtype=np.bool_,
+        )
         self._state_vec_scratch: np.ndarray = np.empty(
             (self.num_joints,),
             dtype=np.float32,
         )
+
+        # Pre-allocate static views to eliminate per-tick ndarray view allocations
+        self._chw_u8_views: tuple[np.ndarray, np.ndarray, np.ndarray] = (
+            self._chw_u8_scratch[0],
+            self._chw_u8_scratch[1],
+            self._chw_u8_scratch[2],
+        )
+        self._chw_views: tuple[np.ndarray, np.ndarray, np.ndarray] = (
+            self._chw_scratch[0],
+            self._chw_scratch[1],
+            self._chw_scratch[2],
+        )
+        self._img_buf_views: tuple[np.ndarray, ...] = tuple(
+            self._img_buffer[0, i] for i in range(self.n_obs_steps)
+        )
+        self._state_buf_views: tuple[np.ndarray, ...] = tuple(
+            self._state_buffer[0, i] for i in range(self.n_obs_steps)
+        )
+        self._raw_action_view: np.ndarray = self._raw_action_buffer[0]
 
         # Fixed ring-buffer slots for n_obs_steps temporal history without heap churn
         self._obs_img_slots: list[np.ndarray] = [
@@ -503,28 +528,36 @@ class ACTPolicyRunner:
         else:
             frame_bgr = raw_bgr
 
-        # 1. BGR uint8 (H, W, 3) -> RGB uint8 (3, H, W) into pre-allocated _chw_u8_scratch
-        np.copyto(self._chw_u8_scratch[0], frame_bgr[:, :, 2])
-        np.copyto(self._chw_u8_scratch[1], frame_bgr[:, :, 1])
-        np.copyto(self._chw_u8_scratch[2], frame_bgr[:, :, 0])
+        # 1. BGR uint8 (H, W, 3) -> RGB uint8 (3, H, W) into pre-allocated _chw_u8_views
+        np.copyto(self._chw_u8_views[0], frame_bgr[:, :, 2])
+        np.copyto(self._chw_u8_views[1], frame_bgr[:, :, 1])
+        np.copyto(self._chw_u8_views[2], frame_bgr[:, :, 0])
 
         # 2. Contiguous uint8 -> float32 cast into _chw_scratch (avoids NpyIter 32 KB buffer)
         np.copyto(self._chw_scratch, self._chw_u8_scratch)
 
         # 3. Fused per-channel scalar ImageNet normalization in-place: chw * alpha + beta
-        for c_idx in range(3):
-            plane = self._chw_scratch[c_idx]
-            np.multiply(plane, self._alpha_scalars[c_idx], out=plane)
-            np.add(plane, self._beta_scalars[c_idx], out=plane)
+        p0, p1, p2 = self._chw_views
+        a0, a1, a2 = self._alpha_scalars
+        b0, b1, b2 = self._beta_scalars
+        np.multiply(p0, a0, out=p0)
+        np.add(p0, b0, out=p0)
+        np.multiply(p1, a1, out=p1)
+        np.add(p1, b1, out=p1)
+        np.multiply(p2, a2, out=p2)
+        np.add(p2, b2, out=p2)
 
         # 4. Normalize joint_state into pre-allocated slot without heap allocation
         if isinstance(joint_state, np.ndarray):
-            flat_state = joint_state.ravel()
-            if flat_state.shape != (self.num_joints,):
-                raise ValueError(
-                    f"Expected joint_state shape ({self.num_joints},), got {joint_state.shape}"
-                )
-            np.copyto(self._state_vec_scratch, flat_state)
+            if joint_state.shape == (self.num_joints,):
+                np.copyto(self._state_vec_scratch, joint_state)
+            else:
+                flat_state = joint_state.ravel()
+                if flat_state.shape != (self.num_joints,):
+                    raise ValueError(
+                        f"Expected joint_state shape ({self.num_joints},), got {joint_state.shape}"
+                    )
+                np.copyto(self._state_vec_scratch, flat_state)
         else:
             if len(joint_state) != self.num_joints:
                 raise ValueError(
@@ -550,20 +583,24 @@ class ACTPolicyRunner:
             self._obs_img_deque.append(img_slot)
             self._obs_state_deque.append(state_slot)
 
-        for step_idx, (hist_img, hist_state) in enumerate(
-            zip(self._obs_img_deque, self._obs_state_deque, strict=True)
-        ):
-            np.copyto(self._img_buffer[0, step_idx], hist_img)
-            np.copyto(self._state_buffer[0, step_idx], hist_state)
+        if self.n_obs_steps == 1:
+            np.copyto(self._img_buf_views[0], img_slot)
+            np.copyto(self._state_buf_views[0], state_slot)
+        else:
+            for step_idx, (hist_img, hist_state) in enumerate(
+                zip(self._obs_img_deque, self._obs_state_deque, strict=True)
+            ):
+                np.copyto(self._img_buf_views[step_idx], hist_img)
+                np.copyto(self._state_buf_views[step_idx], hist_state)
 
         # 6. Execute ONNX Runtime forward pass via pre-bound OrtValues and denormalize in-place
         self._session.run_with_iobinding(self._io_binding)
-        raw_action = self._raw_action_buffer[0]
 
-        np.multiply(raw_action, self._action_std, out=self._denorm_action)
+        np.multiply(self._raw_action_view, self._action_std, out=self._denorm_action)
         np.add(self._denorm_action, self._action_mean, out=self._denorm_action)
 
-        is_valid = bool(np.all(np.isfinite(self._denorm_action)))
+        np.isfinite(self._denorm_action, out=self._finite_scratch)
+        is_valid = bool(self._finite_scratch.all())
         chunk_snapshot = self._denorm_action.copy()
         chunk_snapshot.setflags(write=False)
 

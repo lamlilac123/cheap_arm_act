@@ -375,8 +375,9 @@ def _gate3_check_delay_and_zero_alloc(
     max_peak_bytes = 0
     for step in range(20):
         tracemalloc.reset_peak()
-        _ = runner.predict(frame, state, obs_timestamp=1.0 + step * period_s)
+        res_tmp = runner.predict(frame, state, obs_timestamp=1.0 + step * period_s)
         _, peak_bytes = tracemalloc.get_traced_memory()
+        del res_tmp
         if peak_bytes > max_peak_bytes:
             max_peak_bytes = peak_bytes
     tracemalloc.stop()
