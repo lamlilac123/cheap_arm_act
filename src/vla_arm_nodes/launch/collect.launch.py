@@ -28,13 +28,13 @@ def generate_launch_description() -> LaunchDescription:
     )
     serial_port_arg = DeclareLaunchArgument(
         "serial_port",
-        default_value="/dev/ttyUSB0",
-        description="ESP32 USB-Serial device path",
+        default_value="",
+        description="Optional ESP32 serial device override (empty = serial.port from robot_config.json / VLA_ARM_SERIAL_PORT)",
     )
     baudrate_arg = DeclareLaunchArgument(
         "baudrate",
-        default_value="115200",
-        description="ESP32 UART baudrate",
+        default_value="0",
+        description="Optional ESP32 UART baudrate override (0 = serial.baudrate from robot_config.json)",
     )
     camera_source_arg = DeclareLaunchArgument(
         "camera_source",
@@ -43,13 +43,13 @@ def generate_launch_description() -> LaunchDescription:
     )
     output_dir_arg = DeclareLaunchArgument(
         "output_dir",
-        default_value="dataset_raw",
-        description="Root directory for recorded raw takes",
+        default_value="",
+        description="Optional raw takes directory override (empty = control.dataset_raw_dir from robot_config.json)",
     )
     topic_name_arg = DeclareLaunchArgument(
         "topic_name",
-        default_value="servo_angles",
-        description="ROS 2 Int32MultiArray command topic",
+        default_value="",
+        description="Optional ROS 2 Int32MultiArray topic override (empty = control.ros_topic from robot_config.json)",
     )
 
     mcu_writer = Node(

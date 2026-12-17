@@ -568,6 +568,8 @@ def convert_dataset(
         "codebase_version": "v2.1",
         "robot_type": "cheap_arm_4dof",
         "fps": fps,
+        "chunk_size": int(cfg.control.chunk_size),
+        "n_obs_steps": int(cfg.control.n_obs_steps),
         "total_episodes": total_episodes,
         "total_frames": global_frame_offset,
         "total_tasks": len(tasks_records),

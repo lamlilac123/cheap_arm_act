@@ -219,11 +219,15 @@ def resolve_runtime_settings(
     num_joints = 4
     joint_names = ["base", "shoulder", "elbow", "gripper"]
     fps = 25
+    n_obs_steps = 1
+    chunk_size = 15
 
     info_path = dataset_dir / "meta" / "info.json"
     if info_path.is_file():
         info = json.loads(info_path.read_text(encoding="utf-8"))
         fps = int(info.get("fps", fps))
+        n_obs_steps = int(info.get("n_obs_steps", n_obs_steps))
+        chunk_size = int(info.get("chunk_size", chunk_size))
         features = info.get("features", {})
         vid_shape = features.get(VIDEO_KEY, {}).get("shape")
         if isinstance(vid_shape, list) and len(vid_shape) >= 2:
@@ -247,8 +251,8 @@ def resolve_runtime_settings(
         "joint_names": joint_names,
         "joint_min": [0.0, 15.0, 10.0, 0.0][:num_joints],
         "joint_max": [180.0, 165.0, 170.0, 90.0][:num_joints],
-        "n_obs_steps": 1,
-        "chunk_size": 15,
+        "n_obs_steps": n_obs_steps,
+        "chunk_size": chunk_size,
         "fps": fps,
     }
 

@@ -190,6 +190,10 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
     raw_dir = tmp_path / "dataset_raw"
     out_dir = tmp_path / "lerobot_dataset"
 
+    # Valid takes must exceed step3's `chunk_size + n_obs_steps` minimum for any
+    # configured chunk_size (22 active frames for the default chunk_size = 15).
+    active_frames = max(22, cfg.control.chunk_size + cfg.control.n_obs_steps + 8)
+
     # 6 valid takes with distinct base_offsets across 2 task modes + 1 too-short take
     offsets = [10, 35, 60, 85, 110, 140]
     modes = ["pick_place", "stack", "pick_place", "stack", "pick_place", "stack"]
@@ -199,7 +203,7 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
             cfg=cfg,
             mode=mode,
             base_offset=offset,
-            num_active_frames=22,
+            num_active_frames=active_frames,
         )
     # Short take (< chunk_size + n_obs_steps = 16) must be skipped cleanly
     _write_synthetic_take(
@@ -226,6 +230,9 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
         (out_dir / "meta" / "info.json").read_text(encoding="utf-8")
     )
     assert info_first["total_episodes"] == 6
+    # Training-critical horizon is persisted so standalone (Kaggle) runs stay in sync
+    assert info_first["chunk_size"] == cfg.control.chunk_size
+    assert info_first["n_obs_steps"] == cfg.control.n_obs_steps
 
     # Second run without --overwrite must be strictly idempotent (no duplicate episodes)
     rc2 = step3_convert_lerobot.convert_dataset(
@@ -554,7 +561,14 @@ def test_mcu_writer_backpressure_queue_maxsize_1_and_clamping(
     first_send_started = threading.Event()
     release_first_send = threading.Event()
     latest_delivered = threading.Event()
-    expected_final = [120, 110, 100, 45]
+    # The node clamps to the configured joint limits, so derive the delivered target
+    # from the repo config instead of assuming the full uncalibrated range.
+    expected_final = [
+        max(lo, min(hi, raw))
+        for raw, lo, hi in zip(
+            [120, 110, 100, 45], cfg.arm.joint_min, cfg.arm.joint_max, strict=True
+        )
+    ]
 
     class BlockingFakeTransport:
         def __init__(self) -> None:

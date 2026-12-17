@@ -375,7 +375,9 @@ def test_train_serve_preprocessing_parity_atol_1e5(tmp_path: Path) -> None:
     (take_dir / "mode.txt").write_text("pick_place\n", encoding="utf-8")
 
     rng = np.random.default_rng(77)
-    num_frames = 22
+    # Long enough to survive step3's `chunk_size + n_obs_steps` minimum for any
+    # configured chunk_size (22 frames for the default chunk_size = 15).
+    num_frames = max(22, cfg.control.chunk_size + cfg.control.n_obs_steps + 8)
     with (take_dir / "meta.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(

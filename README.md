@@ -264,7 +264,7 @@ In a Kaggle notebook (**GPU T4/P100**):
 2. Install the extra packages.
 3. Run the sanity gate, then the full training run.
 
-> `--config` is optional on Kaggle. Without it, the script falls back to values read from the dataset's `meta/info.json`.
+> `--config` is optional on Kaggle. Without it, the script falls back to values read from the dataset's `meta/info.json` (image size, joints, `fps`, `chunk_size`, `n_obs_steps`).
 
 **Install extras**
 
@@ -324,6 +324,36 @@ After training, download `cheap_arm_act.onnx` from Kaggle, place it at `src/vla_
 # Gates 3 & 5: verify ONNX metadata and p95 <= 30 ms, then launch the 25 Hz control loop
 make deploy-check
 ```
+
+---
+
+## 🛠️ Configuration Cheat-Sheet
+
+Almost everything lives in **one file**: `src/vla_arm_nodes/config/robot_config.json`. Edit it, then simply re-run the `make` command. No CLI flags and no container restart are needed.
+
+| I want to change... | Edit `robot_config.json` | Then |
+| :-- | :-- | :-- |
+| Smartphone IP camera URL | `camera.source` | `make test-hw` |
+| Joint limits / home pose / step size / key map | `arm.joint_min`, `arm.joint_max`, `arm.home_pose`, `arm.max_step_per_tick`, `arm.key_map` (or run `make calib`) | `make test-hw` |
+| ACT action horizon | `control.chunk_size` (default `15`; e.g. `45` = 1.8 s at 25 Hz) | re-convert with `--overwrite`, **retrain**, `make test-policy` |
+| ONNX location / provider | `control.model_path`, `control.device` | `make test-policy` |
+| ROS topic / dataset folders | `control.ros_topic`, `control.dataset_raw_dir`, `control.lerobot_dataset_dir` | `make collect` |
+
+**Serial port:** the hardware overlay mounts exactly one device and exports it as `VLA_ARM_SERIAL_PORT`, which takes priority over `serial.port` in the JSON. Pick the device with `SERIAL_PORT`, for example `SERIAL_PORT=/dev/ttyACM0 make test-hw` (use the same value for every command in a session).
+
+**Changing `chunk_size`:** the horizon is baked into the trained model, so after editing it you must rebuild the dataset and retrain:
+
+```bash
+python3 scripts/step3_convert_lerobot.py --verify --overwrite   # episodes shorter than chunk_size + n_obs_steps frames are skipped
+make overfit && make train && make test-policy
+```
+
+The value is stored in `lerobot_dataset/meta/info.json`, so a Kaggle run without `--config` trains with the same horizon automatically.
+
+**The only file you may need to edit by hand is `firmware/main.cpp`**, and only if your wiring differs from the table above (GPIO pins, `PWM_MIN_US` / `PWM_MAX_US`). Its `HOME_ANGLES`, `JOINT_MIN` and `JOINT_MAX` are the full safe SG90 envelope and are verified against the Python defaults by the test suite, so leave them as they are: your calibrated limits from `make calib` are enforced on the host.
+
+> [!NOTE]
+> `arm.pwm_min_us`, `arm.pwm_max_us`, `arm.pwm_freq_hz` and `serial.mcu_watchdog_timeout_ms` are validated on the host but are **not sent to the ESP32**: the firmware has its own compile-time constants. Change them in `firmware/main.cpp` if you really need to.
 
 ---
 
