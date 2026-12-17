@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 from collections import OrderedDict
 import copy
+import inspect
 import json
 import math
 import os
@@ -109,13 +110,25 @@ def check_dev_shm_mb() -> float | None:
         return None
 
 
-def resolve_safe_num_workers(requested_workers: int | None, cache_in_ram: bool) -> int:
+def resolve_safe_num_workers(
+    requested_workers: int | None,
+    cache_in_ram: bool,
+    allow_workers_with_ram_cache: bool = False,
+) -> int:
     """Select safe DataLoader worker count with Linux /dev/shm guard (< 256 MB -> 0)."""
-    if cache_in_ram:
+    if cache_in_ram and not allow_workers_with_ram_cache:
         return 0
     if requested_workers is None:
         cpu_count = os.cpu_count() or 2
-        workers = min(4, max(0, cpu_count // 2))
+        if cache_in_ram and allow_workers_with_ram_cache:
+            if cpu_count >= 4:
+                workers = min(4, cpu_count - 1)
+            elif cpu_count >= 2:
+                workers = cpu_count
+            else:
+                workers = 0
+        else:
+            workers = min(4, max(0, cpu_count // 2))
     else:
         workers = max(0, int(requested_workers))
 
@@ -167,6 +180,18 @@ def check_ram_cache_safety(
     avail_mb = avail_bytes / (1024.0 * 1024.0)
     is_safe = est_bytes <= int(avail_bytes * max_fraction)
     return is_safe, est_mb, avail_mb
+
+
+def _prepare_images_on_device(
+    imgs: torch.Tensor,
+    img_scale: torch.Tensor,
+    img_bias: torch.Tensor,
+) -> torch.Tensor:
+    """Convert uint8 [B, T, H, W, 3] batches to ImageNet-normalized float32 [B, T, 3, H, W]."""
+    if imgs.dtype == torch.uint8:
+        x = imgs.permute(0, 1, 4, 2, 3).to(dtype=torch.float32)
+        return x.mul_(img_scale).add_(img_bias)
+    return imgs
 
 
 def resolve_runtime_settings(
@@ -274,6 +299,13 @@ class RobotArmAugmenter:
     def __init__(self, img_height: int = 288, img_width: int = 352) -> None:
         self.img_height = int(img_height)
         self.img_width = int(img_width)
+        # Precompute 1/4-res grid for smooth directional shadows & 256-entry LUT base
+        sh_h = max(2, self.img_height // 4)
+        sh_w = max(2, self.img_width // 4)
+        yy, xx = np.mgrid[0:sh_h, 0:sh_w].astype(np.float32)
+        self._shadow_yy: np.ndarray = yy * (float(self.img_height) / float(sh_h))
+        self._shadow_xx: np.ndarray = xx * (float(self.img_width) / float(sh_w))
+        self._lut_base: np.ndarray = np.arange(256, dtype=np.float32) / 255.0
 
     def sample_params(
         self,
@@ -287,63 +319,103 @@ class RobotArmAugmenter:
             )
 
         h, w = self.img_height, self.img_width
-
-        # 1. Soft directional indoor shadow mask (smooth blurred half-plane)
-        angle_rad = float(rng.uniform(0.0, 2.0 * math.pi))
-        nx, ny = math.cos(angle_rad), math.sin(angle_rad)
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        cx = float(rng.uniform(0.2 * w, 0.8 * w))
-        cy = float(rng.uniform(0.2 * h, 0.8 * h))
-        signed_dist = (xx - cx) * nx + (yy - cy) * ny
-        softness = float(rng.uniform(28.0, 65.0))
-        shadow_weight = 1.0 / (
-            1.0 + np.exp(-np.clip(signed_dist / softness, -12.0, 12.0))
+        apply_shadow = bool(
+            only == "soft_shadow" or (only is None and rng.random() < 0.70)
         )
-        shadow_gain = float(rng.uniform(0.58, 0.84))
-        shadow_map = (1.0 - (1.0 - shadow_gain) * shadow_weight).astype(np.float32)
+        apply_lighting = bool(
+            only == "lighting_wb" or (only is None and rng.random() < 0.80)
+        )
+        apply_blur_jpeg = bool(
+            only == "blur_jpeg" or (only is None and rng.random() < 0.70)
+        )
+        apply_jitter = bool(
+            only == "mount_jitter" or (only is None and rng.random() < 0.75)
+        )
 
-        # 2. Indoor uneven lighting, gamma & white balance
-        brightness = float(rng.uniform(-22.0, 22.0))
-        contrast = float(rng.uniform(0.84, 1.16))
-        gamma = float(rng.uniform(0.82, 1.22))
-        wb_gains = rng.uniform(0.91, 1.09, size=(1, 1, 3)).astype(np.float32)
+        # 1. Soft directional indoor shadow mask (coarse sigmoid upsampled via INTER_LINEAR)
+        shadow_rgb: np.ndarray | None = None
+        if apply_shadow:
+            angle_rad = float(rng.uniform(0.0, 2.0 * math.pi))
+            nx, ny = math.cos(angle_rad), math.sin(angle_rad)
+            cx = float(rng.uniform(0.2 * w, 0.8 * w))
+            cy = float(rng.uniform(0.2 * h, 0.8 * h))
+            signed_dist = (self._shadow_xx - cx) * nx + (self._shadow_yy - cy) * ny
+            softness = float(rng.uniform(28.0, 65.0))
+            shadow_weight = 1.0 / (
+                1.0 + np.exp(-np.clip(signed_dist / softness, -12.0, 12.0))
+            )
+            shadow_gain = float(rng.uniform(0.58, 0.84))
+            shadow_small_u8 = np.clip(
+                (1.0 - (1.0 - shadow_gain) * shadow_weight) * 255.0 + 0.5,
+                0.0,
+                255.0,
+            ).astype(np.uint8)
+            shadow_u8 = cv2.resize(
+                shadow_small_u8,
+                (w, h),
+                interpolation=cv2.INTER_LINEAR,
+            )
+            shadow_rgb = cv2.cvtColor(shadow_u8, cv2.COLOR_GRAY2RGB)
+
+        # 2. Indoor uneven lighting, gamma & white balance fused into one 256-entry uint8 LUT
+        brightness = 0.0
+        contrast = 1.0
+        gamma = 1.0
+        wb_gains: np.ndarray | None = None
+        lighting_lut: np.ndarray | None = None
+        if apply_lighting:
+            brightness = float(rng.uniform(-22.0, 22.0))
+            contrast = float(rng.uniform(0.84, 1.16))
+            gamma = float(rng.uniform(0.82, 1.22))
+            wb_gains = rng.uniform(0.91, 1.09, size=(1, 1, 3)).astype(np.float32)
+            base_lit = (
+                (np.power(self._lut_base, gamma) * 255.0 - 127.5) * contrast
+                + 127.5
+                + brightness
+            )
+            lut = np.clip(
+                base_lit[:, None] * wb_gains.reshape(1, 3),
+                0.0,
+                255.0,
+            ).astype(np.uint8)
+            lighting_lut = np.ascontiguousarray(lut.reshape(256, 1, 3))
 
         # 3. Mild lens defocus + Wi-Fi MJPEG stream compression artifacts
-        do_blur = bool(only == "blur_jpeg" or rng.random() < 0.65)
-        blur_sigma = float(rng.uniform(0.35, 1.05))
-        jpeg_quality = int(rng.integers(50, 88))
+        do_blur = False
+        blur_sigma = 0.0
+        jpeg_quality = 95
+        if apply_blur_jpeg:
+            do_blur = bool(only == "blur_jpeg" or rng.random() < 0.65)
+            blur_sigma = float(rng.uniform(0.35, 1.05))
+            jpeg_quality = int(rng.integers(50, 88))
 
         # 4. Small camera mount jitter (<= 3% translation/scale, <= 1.5 deg roll)
-        tx = float(rng.uniform(-0.03 * w, 0.03 * w))
-        ty = float(rng.uniform(-0.03 * h, 0.03 * h))
-        scale = float(rng.uniform(0.97, 1.03))
-        rot_deg = float(rng.uniform(-1.5, 1.5))
-        affine_mat = cv2.getRotationMatrix2D((w * 0.5, h * 0.5), rot_deg, scale)
-        affine_mat[0, 2] += tx
-        affine_mat[1, 2] += ty
+        affine_mat: np.ndarray | None = None
+        if apply_jitter:
+            tx = float(rng.uniform(-0.03 * w, 0.03 * w))
+            ty = float(rng.uniform(-0.03 * h, 0.03 * h))
+            scale = float(rng.uniform(0.97, 1.03))
+            rot_deg = float(rng.uniform(-1.5, 1.5))
+            mat = cv2.getRotationMatrix2D((w * 0.5, h * 0.5), rot_deg, scale)
+            mat[0, 2] += tx
+            mat[1, 2] += ty
+            affine_mat = mat.astype(np.float32)
 
         return {
-            "apply_shadow": bool(
-                only == "soft_shadow" or (only is None and rng.random() < 0.70)
-            ),
-            "shadow_map": shadow_map[:, :, None],
-            "apply_lighting": bool(
-                only == "lighting_wb" or (only is None and rng.random() < 0.80)
-            ),
+            "apply_shadow": apply_shadow,
+            "shadow_rgb": shadow_rgb,
+            "apply_lighting": apply_lighting,
             "brightness": brightness,
             "contrast": contrast,
             "gamma": gamma,
             "wb_gains": wb_gains,
-            "apply_blur_jpeg": bool(
-                only == "blur_jpeg" or (only is None and rng.random() < 0.70)
-            ),
+            "lighting_lut": lighting_lut,
+            "apply_blur_jpeg": apply_blur_jpeg,
             "do_blur": do_blur,
             "blur_sigma": blur_sigma,
             "jpeg_quality": jpeg_quality,
-            "apply_jitter": bool(
-                only == "mount_jitter" or (only is None and rng.random() < 0.75)
-            ),
-            "affine_mat": affine_mat.astype(np.float32),
+            "apply_jitter": apply_jitter,
+            "affine_mat": affine_mat,
         }
 
     def _transform_single_frame(
@@ -352,18 +424,20 @@ class RobotArmAugmenter:
         params: dict[str, Any],
     ) -> np.ndarray:
         """Apply pre-sampled physics-safe transforms to one RGB uint8 frame."""
-        img = rgb.astype(np.float32)
+        out_u8: np.ndarray = rgb
 
-        if params["apply_shadow"]:
-            img = img * params["shadow_map"]
+        if params["apply_shadow"] and params["shadow_rgb"] is not None:
+            shadow_rgb: np.ndarray = params["shadow_rgb"]
+            if shadow_rgb.shape[:2] != out_u8.shape[:2]:
+                shadow_rgb = cv2.resize(
+                    shadow_rgb,
+                    (out_u8.shape[1], out_u8.shape[0]),
+                    interpolation=cv2.INTER_LINEAR,
+                )
+            out_u8 = cv2.multiply(out_u8, shadow_rgb, scale=1.0 / 255.0)
 
-        if params["apply_lighting"]:
-            img = np.clip(img, 0.0, 255.0) / 255.0
-            img = np.power(img, params["gamma"]) * 255.0
-            img = (img - 127.5) * params["contrast"] + 127.5 + params["brightness"]
-            img = img * params["wb_gains"]
-
-        out_u8: np.ndarray = np.clip(img, 0.0, 255.0).astype(np.uint8)
+        if params["apply_lighting"] and params["lighting_lut"] is not None:
+            out_u8 = cv2.LUT(out_u8, params["lighting_lut"])
 
         if params["apply_blur_jpeg"]:
             if params["do_blur"]:
@@ -384,7 +458,7 @@ class RobotArmAugmenter:
                 if dec is not None:
                     out_u8 = cv2.cvtColor(dec, cv2.COLOR_BGR2RGB)
 
-        if params["apply_jitter"]:
+        if params["apply_jitter"] and params["affine_mat"] is not None:
             h, w = out_u8.shape[:2]
             out_u8 = cv2.warpAffine(
                 out_u8,
@@ -560,6 +634,7 @@ class LeRobotACTDataset(Dataset):
         img_width: int,
         augmenter: RobotArmAugmenter | None = None,
         cache_in_ram: bool = False,
+        return_uint8_hwc: bool = False,
     ) -> None:
         self.dataset_dir = dataset_dir
         self.episode_indices = sorted(int(e) for e in episode_indices)
@@ -568,6 +643,9 @@ class LeRobotACTDataset(Dataset):
         self.img_height = int(img_height)
         self.img_width = int(img_width)
         self.augmenter = augmenter
+        self.return_uint8_hwc = bool(return_uint8_hwc)
+        self._rng_pid: int = -1
+        self._rng: np.random.Generator | None = None
 
         self.state_mean = np.asarray(stats["state_mean"], dtype=np.float32)
         self.state_std = np.maximum(
@@ -624,6 +702,14 @@ class LeRobotACTDataset(Dataset):
             cache_in_ram=cache_in_ram,
         )
 
+    def _get_worker_rng(self) -> np.random.Generator:
+        """Lazily initialize one reusable NumPy Generator per worker PID."""
+        pid = os.getpid()
+        if self._rng is None or self._rng_pid != pid:
+            self._rng = np.random.default_rng(int(np.random.randint(0, 2**31 - 1)))
+            self._rng_pid = pid
+        return self._rng
+
     def __len__(self) -> int:
         return len(self.sample_index)
 
@@ -652,17 +738,23 @@ class LeRobotACTDataset(Dataset):
             axis=0,
         )
         if self.augmenter is not None:
-            rgb_stack = self.augmenter.apply(rgb_stack)
+            rgb_stack = self.augmenter.apply(rgb_stack, rng=self._get_worker_rng())
 
-        # Normalize RGB [T_obs, H, W, 3] -> [T_obs, 3, H, W] float32 ImageNet
-        imgs_f32 = (rgb_stack.astype(np.float32) / 255.0 - IMAGENET_MEAN) / IMAGENET_STD
-        imgs_chw = np.ascontiguousarray(np.transpose(imgs_f32, (0, 3, 1, 2)))
+        if self.return_uint8_hwc:
+            img_tensor = torch.from_numpy(rgb_stack)
+        else:
+            # Normalize RGB [T_obs, H, W, 3] -> [T_obs, 3, H, W] float32 ImageNet
+            imgs_f32 = (
+                rgb_stack.astype(np.float32) / 255.0 - IMAGENET_MEAN
+            ) / IMAGENET_STD
+            imgs_chw = np.ascontiguousarray(np.transpose(imgs_f32, (0, 3, 1, 2)))
+            img_tensor = torch.from_numpy(imgs_chw)
 
         state_win = (states[obs_indices] - self.state_mean) / self.state_std
         action_win = (actions[act_indices] - self.action_mean) / self.action_std
 
         return {
-            "observation.images.main": torch.from_numpy(imgs_chw),
+            "observation.images.main": img_tensor,
             "observation.state": torch.from_numpy(
                 np.ascontiguousarray(state_win, dtype=np.float32)
             ),
@@ -1055,17 +1147,56 @@ class ModelEMA:
         self.ema_model = copy.deepcopy(model).eval()
         for param in self.ema_model.parameters():
             param.requires_grad_(False)
+        self._cached_model_id: int | None = None
+        self._use_foreach: bool = False
+        self._ema_fp: list[torch.Tensor] = []
+        self._src_fp: list[torch.Tensor] = []
+        self._non_fp_pairs: list[tuple[torch.Tensor, torch.Tensor]] = []
+
+    def _refresh_cache(self, model: nn.Module) -> None:
+        ema_named: dict[str, torch.Tensor] = {
+            **dict(self.ema_model.named_parameters()),
+            **dict(self.ema_model.named_buffers()),
+        }
+        src_named: dict[str, torch.Tensor] = {
+            **dict(model.named_parameters()),
+            **dict(model.named_buffers()),
+        }
+        ema_fp: list[torch.Tensor] = []
+        src_fp: list[torch.Tensor] = []
+        non_fp_pairs: list[tuple[torch.Tensor, torch.Tensor]] = []
+        for k, ema_v in ema_named.items():
+            src_v = src_named[k].detach()
+            if ema_v.dtype.is_floating_point:
+                ema_fp.append(ema_v)
+                src_fp.append(src_v)
+            else:
+                non_fp_pairs.append((ema_v, src_v))
+
+        self._ema_fp = ema_fp
+        self._src_fp = src_fp
+        self._non_fp_pairs = non_fp_pairs
+        self._use_foreach = len(ema_fp) > 0 and all(
+            e.is_cuda and s.is_cuda and e.dtype == s.dtype and e.device == s.device
+            for e, s in zip(ema_fp, src_fp)
+        )
+        self._cached_model_id = id(model)
 
     @torch.no_grad()
     def update(self, model: nn.Module) -> None:
         self.updates += 1
         d = min(self.decay, (1.0 + self.updates) / (10.0 + self.updates))
-        model_sd = model.state_dict()
-        for k, ema_v in self.ema_model.state_dict().items():
-            src_v = model_sd[k].detach()
-            if ema_v.dtype.is_floating_point:
+        if self._cached_model_id != id(model):
+            self._refresh_cache(model)
+        if self._use_foreach:
+            torch._foreach_mul_(self._ema_fp, d)
+            torch._foreach_add_(self._ema_fp, self._src_fp, alpha=1.0 - d)
+            for ema_v, src_v in self._non_fp_pairs:
+                ema_v.copy_(src_v)
+        else:
+            for ema_v, src_v in zip(self._ema_fp, self._src_fp):
                 ema_v.mul_(d).add_(src_v.to(dtype=ema_v.dtype), alpha=1.0 - d)
-            else:
+            for ema_v, src_v in self._non_fp_pairs:
                 ema_v.copy_(src_v)
 
 
@@ -1106,11 +1237,14 @@ def build_optimizer(
         {"params": head_decay, "lr": lr, "weight_decay": weight_decay},
         {"params": head_no_decay, "lr": lr, "weight_decay": 0.0},
     ]
-    return torch.optim.AdamW(
-        [g for g in param_groups if len(g["params"]) > 0],
-        betas=(0.9, 0.999),
-        eps=1e-8,
+    active_groups = [g for g in param_groups if len(g["params"]) > 0]
+    all_cuda = bool(active_groups) and all(
+        p.is_cuda for g in active_groups for p in g["params"]
     )
+    adamw_kwargs: dict[str, Any] = {"betas": (0.9, 0.999), "eps": 1e-8}
+    if all_cuda and "fused" in inspect.signature(torch.optim.AdamW.__init__).parameters:
+        adamw_kwargs["fused"] = True
+    return torch.optim.AdamW(active_groups, **adamw_kwargs)
 
 
 def compute_step_lr(
@@ -1169,24 +1303,44 @@ def evaluate_global(
     action_mean: np.ndarray,
     action_std: np.ndarray,
     joint_names: list[str],
+    use_amp: bool = False,
+    amp_dtype: torch.dtype = torch.float32,
+    img_scale_t: torch.Tensor | None = None,
+    img_bias_t: torch.Tensor | None = None,
 ) -> dict[str, Any]:
     """Accumulate full validation predictions before computing global degree metrics."""
     model.eval()
     all_preds: list[np.ndarray] = []
     all_targets: list[np.ndarray] = []
-    total_val_loss = 0.0
+    total_val_loss = torch.zeros((), dtype=torch.float32, device=device)
     total_samples = 0
 
     for batch in val_loader:
         imgs = batch["observation.images.main"].to(device, non_blocking=True)
+        if imgs.dtype == torch.uint8:
+            if img_scale_t is None or img_bias_t is None:
+                mean_t = torch.tensor(
+                    IMAGENET_MEAN, dtype=torch.float32, device=device
+                ).view(1, 1, 3, 1, 1)
+                std_t = torch.tensor(
+                    IMAGENET_STD, dtype=torch.float32, device=device
+                ).view(1, 1, 3, 1, 1)
+                img_scale_t = 1.0 / (255.0 * std_t)
+                img_bias_t = -mean_t / std_t
+            imgs = _prepare_images_on_device(imgs, img_scale_t, img_bias_t)
         state = batch["observation.state"].to(device, non_blocking=True)
         target = batch["action"].to(device, non_blocking=True)
 
-        pred, mu, logvar = model(imgs, state, actions=None)
-        loss, _, _, _ = compute_act_loss(pred, target, mu, logvar, kl_beta=0.0)
+        with torch.amp.autocast(
+            device_type=device.type,
+            dtype=amp_dtype,
+            enabled=use_amp,
+        ):
+            pred, mu, logvar = model(imgs, state, actions=None)
+            loss, _, _, _ = compute_act_loss(pred, target, mu, logvar, kl_beta=0.0)
 
         bsz = int(imgs.shape[0])
-        total_val_loss += float(loss.item()) * bsz
+        total_val_loss += loss.detach() * bsz
         total_samples += bsz
 
         all_preds.append(pred.float().cpu().numpy())
@@ -1219,7 +1373,7 @@ def evaluate_global(
         pred_jerk = 0.0
 
     return {
-        "val_loss": round(total_val_loss / max(1, total_samples), 6),
+        "val_loss": round(float(total_val_loss.item()) / max(1, total_samples), 6),
         "val_mae": round(val_mae, 4),
         "val_mae_step0": round(val_mae_step0, 4),
         "val_rmse": round(val_rmse, 4),
@@ -1305,7 +1459,7 @@ def save_val_trajectories(
     joint_names: list[str],
     out_png: Path,
 ) -> None:
-    """Render val_trajectories.png comparing 15-step predicted vs ground-truth chunks."""
+    """Render val_trajectories.png comparing predicted vs ground-truth chunks."""
     n_val = int(preds_deg.shape[0])
     if n_val == 0:
         return
@@ -1466,12 +1620,17 @@ def export_and_verify_onnx(
     check_indices = np.linspace(
         0, len(val_dataset) - 1, num=n_check, dtype=int
     ).tolist()
-    batch_imgs = torch.stack(
-        [val_dataset[i]["observation.images.main"] for i in check_indices], dim=0
-    )
-    batch_state = torch.stack(
-        [val_dataset[i]["observation.state"] for i in check_indices], dim=0
-    )
+    prev_uint8 = bool(val_dataset.return_uint8_hwc)
+    val_dataset.return_uint8_hwc = False
+    try:
+        batch_imgs = torch.stack(
+            [val_dataset[i]["observation.images.main"] for i in check_indices], dim=0
+        )
+        batch_state = torch.stack(
+            [val_dataset[i]["observation.state"] for i in check_indices], dim=0
+        )
+    finally:
+        val_dataset.return_uint8_hwc = prev_uint8
 
     with torch.no_grad():
         pt_out = wrapper(batch_imgs, batch_state).numpy()
@@ -1543,6 +1702,36 @@ def _recompute_stats_for_episodes(
     }
 
 
+def _save_last_checkpoint(
+    path: Path,
+    epoch: int,
+    model: nn.Module,
+    ema: ModelEMA,
+    optimizer: torch.optim.Optimizer,
+    scaler: torch.amp.GradScaler,
+    best_val_mae: float,
+    stats: dict[str, Any],
+    dataset_fingerprint: str,
+    args: argparse.Namespace,
+) -> None:
+    """Persist full resumable training state to last.pt."""
+    torch.save(
+        {
+            "epoch": epoch,
+            "model_state_dict": model.state_dict(),
+            "ema_state_dict": ema.ema_model.state_dict(),
+            "ema_updates": ema.updates,
+            "optimizer_state_dict": optimizer.state_dict(),
+            "scaler_state_dict": scaler.state_dict(),
+            "best_val_mae": best_val_mae,
+            "stats": stats,
+            "dataset_fingerprint": dataset_fingerprint,
+            "args": vars(args),
+        },
+        path,
+    )
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments for ACT training and ONNX export."""
     parser = argparse.ArgumentParser(
@@ -1607,6 +1796,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=None,
         help="DataLoader worker processes (auto-clamped to 0 if /dev/shm < 256 MB)",
+    )
+    parser.add_argument(
+        "--save-every",
+        type=int,
+        default=10,
+        help="Save resumable last.pt every N epochs, plus first/last epoch (default: 10)",
     )
     parser.add_argument(
         "--cache-in-ram",
@@ -1727,6 +1922,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     use_ram_cache = False
+    est_mb = 0.0
+    avail_mb = 0.0
     if args.cache_in_ram:
         safe_ram, est_mb, avail_mb = check_ram_cache_safety(
             total_frames=est_active_frames,
@@ -1745,10 +1942,31 @@ def main(argv: list[str] | None = None) -> int:
                 f"{avail_mb:.1f} MB available). Falling back to lazy LRU decoding."
             )
 
-    num_workers = resolve_safe_num_workers(args.num_workers, cache_in_ram=use_ram_cache)
-
     augmenter = RobotArmAugmenter(img_height=img_height, img_width=img_width)
     train_augmenter = None if is_overfit else augmenter
+
+    # On Linux fork, allow parallel CPU augmentation workers when RAM budget safely fits
+    allow_ram_workers = bool(
+        use_ram_cache
+        and train_augmenter is not None
+        and sys.platform.startswith("linux")
+        and avail_mb > 0.0
+    )
+    train_num_workers = resolve_safe_num_workers(
+        args.num_workers,
+        cache_in_ram=use_ram_cache,
+        allow_workers_with_ram_cache=allow_ram_workers,
+    )
+    if use_ram_cache and allow_ram_workers and train_num_workers > 0:
+        max_safe_by_ram = max(
+            0,
+            int((avail_mb * MAX_RAM_CACHE_FRACTION) // max(1.0, est_mb)) - 1,
+        )
+        train_num_workers = min(train_num_workers, max_safe_by_ram)
+    val_num_workers = 0 if use_ram_cache else train_num_workers
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    use_gpu_norm = device.type == "cuda"
 
     train_dataset = LeRobotACTDataset(
         dataset_dir=dataset_dir,
@@ -1760,6 +1978,7 @@ def main(argv: list[str] | None = None) -> int:
         img_width=img_width,
         augmenter=train_augmenter,
         cache_in_ram=use_ram_cache,
+        return_uint8_hwc=use_gpu_norm,
     )
     val_dataset = LeRobotACTDataset(
         dataset_dir=dataset_dir,
@@ -1771,6 +1990,7 @@ def main(argv: list[str] | None = None) -> int:
         img_width=img_width,
         augmenter=None,
         cache_in_ram=use_ram_cache,
+        return_uint8_hwc=use_gpu_norm,
     )
 
     # Mandatory pre-Epoch 1 visual augmentation sanity check
@@ -1789,7 +2009,6 @@ def main(argv: list[str] | None = None) -> int:
         len(train_dataset) % eff_batch_size == 1
     )
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
     amp_dtype = torch.float32
     use_scaler = False
@@ -1808,31 +2027,54 @@ def main(argv: list[str] | None = None) -> int:
         gpu_name = torch.cuda.get_device_name(device)
         print(
             f"[DEVICE] CUDA ({gpu_name}, sm_{major}{minor}) | AMP={amp_dtype} | "
-            f"GradScaler={use_scaler} | TF32=ON | channels_last=ON | workers={num_workers}"
+            f"GradScaler={use_scaler} | TF32=ON | channels_last=ON | "
+            f"train_workers={train_num_workers} | val_workers={val_num_workers} | "
+            f"gpu_norm={use_gpu_norm}"
         )
     else:
-        print(f"[DEVICE] CPU FP32 | workers={num_workers}")
+        print(
+            f"[DEVICE] CPU FP32 | train_workers={train_num_workers} | "
+            f"val_workers={val_num_workers}"
+        )
 
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=eff_batch_size,
-        shuffle=True,
-        num_workers=num_workers,
-        pin_memory=(device.type == "cuda"),
-        drop_last=drop_last,
-        worker_init_fn=_worker_init_fn if num_workers > 0 else None,
-        persistent_workers=(num_workers > 0),
+    img_mean_t = torch.tensor(IMAGENET_MEAN, dtype=torch.float32, device=device).view(
+        1, 1, 3, 1, 1
     )
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=min(max(1, batch_size), len(val_dataset)),
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=(device.type == "cuda"),
-        drop_last=False,
-        worker_init_fn=_worker_init_fn if num_workers > 0 else None,
-        persistent_workers=(num_workers > 0),
+    img_std_t = torch.tensor(IMAGENET_STD, dtype=torch.float32, device=device).view(
+        1, 1, 3, 1, 1
     )
+    img_scale_t = 1.0 / (255.0 * img_std_t)
+    img_bias_t = -img_mean_t / img_std_t
+
+    train_loader_kwargs: dict[str, Any] = {
+        "batch_size": eff_batch_size,
+        "shuffle": True,
+        "num_workers": train_num_workers,
+        "pin_memory": (device.type == "cuda"),
+        "drop_last": drop_last,
+        "worker_init_fn": _worker_init_fn if train_num_workers > 0 else None,
+        "persistent_workers": (train_num_workers > 0),
+    }
+    if train_num_workers > 0:
+        train_loader_kwargs["prefetch_factor"] = 2
+    train_loader = DataLoader(train_dataset, **train_loader_kwargs)
+
+    val_batch_size = min(
+        max(1, batch_size * 2 if device.type == "cuda" else batch_size),
+        len(val_dataset),
+    )
+    val_loader_kwargs: dict[str, Any] = {
+        "batch_size": val_batch_size,
+        "shuffle": False,
+        "num_workers": val_num_workers,
+        "pin_memory": (device.type == "cuda"),
+        "drop_last": False,
+        "worker_init_fn": _worker_init_fn if val_num_workers > 0 else None,
+        "persistent_workers": (val_num_workers > 0),
+    }
+    if val_num_workers > 0:
+        val_loader_kwargs["prefetch_factor"] = 2
+    val_loader = DataLoader(val_dataset, **val_loader_kwargs)
 
     model = ACTPolicy(
         num_joints=num_joints,
@@ -1881,6 +2123,7 @@ def main(argv: list[str] | None = None) -> int:
     warmup_steps = max(10, int(0.05 * total_steps))
     kl_weight = 1.0 if is_overfit else 10.0
     kl_warmup_epochs = 10 if is_overfit else max(1, min(25, epochs // 4))
+    save_every = max(1, int(args.save_every))
 
     action_mean = np.asarray(stats["action_mean"], dtype=np.float32)
     action_std = np.maximum(np.asarray(stats["action_std"], dtype=np.float32), 1e-6)
@@ -1895,20 +2138,21 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"\n=== Starting ACT Training ({epochs} epochs | train_samples={len(train_dataset)} "
-        f"| val_samples={len(val_dataset)} | batch={eff_batch_size}) ==="
+        f"| val_samples={len(val_dataset)} | batch={eff_batch_size} | save_every={save_every}) ==="
     )
 
     global_step = start_epoch * steps_per_epoch
+    last_completed_epoch = start_epoch - 1
     try:
         for epoch in range(start_epoch, epochs):
             t0 = time.perf_counter()
             model.train()
 
             kl_beta = kl_weight * min(1.0, float(epoch + 1) / float(kl_warmup_epochs))
-            ep_loss_sum = 0.0
-            ep_l1_sum = 0.0
-            ep_vel_sum = 0.0
-            ep_kl_sum = 0.0
+            ep_loss_sum = torch.zeros((), dtype=torch.float32, device=device)
+            ep_l1_sum = torch.zeros((), dtype=torch.float32, device=device)
+            ep_vel_sum = torch.zeros((), dtype=torch.float32, device=device)
+            ep_kl_sum = torch.zeros((), dtype=torch.float32, device=device)
             ep_samples = 0
 
             for batch in train_loader:
@@ -1924,7 +2168,11 @@ def main(argv: list[str] | None = None) -> int:
                 for pg in optimizer.param_groups[2:]:
                     pg["lr"] = curr_lr
 
-                imgs = batch["observation.images.main"].to(device, non_blocking=True)
+                imgs = _prepare_images_on_device(
+                    batch["observation.images.main"].to(device, non_blocking=True),
+                    img_scale_t,
+                    img_bias_t,
+                )
                 state = batch["observation.state"].to(device, non_blocking=True)
                 target = batch["action"].to(device, non_blocking=True)
 
@@ -1959,10 +2207,10 @@ def main(argv: list[str] | None = None) -> int:
                 global_step += 1
 
                 bsz = int(imgs.shape[0])
-                ep_loss_sum += float(total_loss.item()) * bsz
-                ep_l1_sum += float(l1_loss.item()) * bsz
-                ep_vel_sum += float(vel_loss.item()) * bsz
-                ep_kl_sum += float(kl_div.item()) * bsz
+                ep_loss_sum += total_loss.detach() * bsz
+                ep_l1_sum += l1_loss.detach() * bsz
+                ep_vel_sum += vel_loss.detach() * bsz
+                ep_kl_sum += kl_div.detach() * bsz
                 ep_samples += bsz
 
             # Global dataset-wide validation using EMA weights
@@ -1973,6 +2221,10 @@ def main(argv: list[str] | None = None) -> int:
                 action_mean=action_mean,
                 action_std=action_std,
                 joint_names=joint_names,
+                use_amp=use_amp,
+                amp_dtype=amp_dtype,
+                img_scale_t=img_scale_t,
+                img_bias_t=img_bias_t,
             )
             latest_val_metrics = val_res
             val_mae = float(val_res["val_mae"])
@@ -1985,14 +2237,15 @@ def main(argv: list[str] | None = None) -> int:
                 }
                 torch.save(clean_best_sd, best_pt_path)
 
+            denom = float(max(1, ep_samples))
             epoch_dt = time.perf_counter() - t0
             record = {
                 "epoch": epoch + 1,
                 "lr": round(float(optimizer.param_groups[-1]["lr"]), 8),
-                "train_loss": round(ep_loss_sum / max(1, ep_samples), 6),
-                "train_l1": round(ep_l1_sum / max(1, ep_samples), 6),
-                "train_vel_l1": round(ep_vel_sum / max(1, ep_samples), 6),
-                "train_kl": round(ep_kl_sum / max(1, ep_samples), 6),
+                "train_loss": round(float(ep_loss_sum.item()) / denom, 6),
+                "train_l1": round(float(ep_l1_sum.item()) / denom, 6),
+                "train_vel_l1": round(float(ep_vel_sum.item()) / denom, 6),
+                "train_kl": round(float(ep_kl_sum.item()) / denom, 6),
                 "val_loss": val_res["val_loss"],
                 "val_mae": val_res["val_mae"],
                 "val_mae_step0": val_res["val_mae_step0"],
@@ -2006,21 +2259,24 @@ def main(argv: list[str] | None = None) -> int:
             with metrics_jsonl_path.open("a", encoding="utf-8") as mf:
                 mf.write(json.dumps(record) + "\n")
 
-            torch.save(
-                {
-                    "epoch": epoch,
-                    "model_state_dict": model.state_dict(),
-                    "ema_state_dict": ema.ema_model.state_dict(),
-                    "ema_updates": ema.updates,
-                    "optimizer_state_dict": optimizer.state_dict(),
-                    "scaler_state_dict": scaler.state_dict(),
-                    "best_val_mae": best_val_mae,
-                    "stats": stats,
-                    "dataset_fingerprint": dataset_fingerprint,
-                    "args": vars(args),
-                },
-                last_pt_path,
-            )
+            last_completed_epoch = epoch
+            if (
+                epoch == start_epoch
+                or (epoch + 1) % save_every == 0
+                or (epoch + 1) == epochs
+            ):
+                _save_last_checkpoint(
+                    path=last_pt_path,
+                    epoch=epoch,
+                    model=model,
+                    ema=ema,
+                    optimizer=optimizer,
+                    scaler=scaler,
+                    best_val_mae=best_val_mae,
+                    stats=stats,
+                    dataset_fingerprint=dataset_fingerprint,
+                    args=args,
+                )
 
             if (epoch + 1) % 10 == 0 or epoch == 0 or (epoch + 1) == epochs or is_best:
                 star = " *" if is_best else ""
@@ -2048,6 +2304,10 @@ def main(argv: list[str] | None = None) -> int:
                 action_mean=action_mean,
                 action_std=action_std,
                 joint_names=joint_names,
+                use_amp=use_amp,
+                amp_dtype=amp_dtype,
+                img_scale_t=img_scale_t,
+                img_bias_t=img_bias_t,
             )
             save_val_trajectories(
                 preds_deg=best_eval["preds_deg"],
@@ -2098,6 +2358,22 @@ def main(argv: list[str] | None = None) -> int:
             f"Artifacts saved in {output_dir} & ONNX exported to {onnx_out}"
         )
         return 0
+    except KeyboardInterrupt:
+        if last_completed_epoch >= start_epoch:
+            _save_last_checkpoint(
+                path=last_pt_path,
+                epoch=last_completed_epoch,
+                model=model,
+                ema=ema,
+                optimizer=optimizer,
+                scaler=scaler,
+                best_val_mae=best_val_mae,
+                stats=stats,
+                dataset_fingerprint=dataset_fingerprint,
+                args=args,
+            )
+            print(f"\n[INTERRUPTED] Saved resumable checkpoint -> {last_pt_path}")
+        return 130
     finally:
         train_dataset.video_store.close()
         val_dataset.video_store.close()
