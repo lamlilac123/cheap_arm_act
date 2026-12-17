@@ -79,10 +79,48 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _compute_subset_stats(
+    dataset_dir: Path, episode_indices: list[int]
+) -> dict[str, list[float]]:
+    """Compute exact normalization stats over specific episodes for --overfit-n verification."""
+    import pyarrow.parquet as pq  # type: ignore[import-untyped]  # noqa: PLC0415
+
+    data_dir = dataset_dir / "data"
+    state_list: list[np.ndarray] = []
+    action_list: list[np.ndarray] = []
+
+    for ep_idx in episode_indices:
+        pq_matches = sorted(data_dir.rglob(f"episode_{int(ep_idx):06d}.parquet"))
+        if not pq_matches:
+            raise FileNotFoundError(
+                f"Overfit episode {ep_idx} parquet not found under {data_dir}"
+            )
+        table = pq.read_table(pq_matches[0], columns=["observation.state", "action"])
+        state_list.append(
+            np.asarray(table["observation.state"].to_pylist(), dtype=np.float64)
+        )
+        action_list.append(np.asarray(table["action"].to_pylist(), dtype=np.float64))
+
+    all_states = np.concatenate(state_list, axis=0)
+    all_actions = np.concatenate(action_list, axis=0)
+
+    s_mean = np.mean(all_states, axis=0).tolist()
+    s_std = np.maximum(np.std(all_states, axis=0), 1e-6).tolist()
+    a_mean = np.mean(all_actions, axis=0).tolist()
+    a_std = np.maximum(np.std(all_actions, axis=0), 1e-6).tolist()
+
+    return {
+        "state_mean": [round(float(x), 6) for x in s_mean],
+        "state_std": [round(float(x), 6) for x in s_std],
+        "action_mean": [round(float(x), 6) for x in a_mean],
+        "action_std": [round(float(x), 6) for x in a_std],
+    }
+
+
 def _gate1_check_onnx_and_metadata(
     model_path: Path, cfg: RobotConfig, dataset_dir: Path
 ) -> dict[str, str]:
-    """Gate 1: Self-contained .onnx check, onnx.checker, and 13-key metadata verification."""
+    """Gate 1: Self-contained .onnx check, onnx.checker, and metadata verification."""
     print(f"[Gate 1] Inspecting ONNX artifact: {model_path}")
     if not model_path.is_file():
         raise FileNotFoundError(
@@ -139,21 +177,51 @@ def _gate1_check_onnx_and_metadata(
         if vec.shape != (cfg.arm.num_joints,) or not np.all(np.isfinite(vec)):
             raise ValueError(f"Invalid normalization vector in metadata '{stat_key}'")
 
-    stats_json_path = dataset_dir / "meta" / "stats.json"
-    if stats_json_path.is_file():
-        disk_stats = json.loads(stats_json_path.read_text(encoding="utf-8"))
-        for stat_key in ("state_mean", "state_std", "action_mean", "action_std"):
-            if stat_key in disk_stats:
-                disk_vec = np.asarray(disk_stats[stat_key], dtype=np.float64)
+    manifest_path = dataset_dir / "meta" / "manifest.json"
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        disk_fp = str(manifest.get("dataset_fingerprint", "unknown"))
+        meta_fp = str(meta.get("dataset_fingerprint", "unknown"))
+        if disk_fp != "unknown" and meta_fp != "unknown" and disk_fp != meta_fp:
+            raise ValueError(
+                f"Dataset fingerprint mismatch: ONNX '{meta_fp}' != {manifest_path} '{disk_fp}'"
+            )
+
+    train_mode = str(meta.get("train_mode", "full")).strip().lower()
+    stats_source = str(meta.get("stats_source", "train_only")).strip().lower()
+    overfit_eps = [int(e) for e in json.loads(meta.get("overfit_episodes", "[]"))]
+
+    if train_mode == "overfit" and stats_source == "overfit_subset" and overfit_eps:
+        if (dataset_dir / "data").is_dir():
+            ref_stats = _compute_subset_stats(dataset_dir, overfit_eps)
+            for stat_key in ("state_mean", "state_std", "action_mean", "action_std"):
+                ref_vec = np.asarray(ref_stats[stat_key], dtype=np.float64)
                 meta_vec = np.asarray(json.loads(meta[stat_key]), dtype=np.float64)
-                if not np.allclose(disk_vec, meta_vec, atol=1e-5):
+                if not np.allclose(ref_vec, meta_vec, atol=1e-5):
                     raise ValueError(
-                        f"Train-serve skew detected: ONNX metadata '{stat_key}' != {stats_json_path}"
+                        f"Overfit stats skew detected: ONNX metadata '{stat_key}' != episodes {overfit_eps}"
                     )
+        print(
+            f"  [INFO] Overfit-N artifact detected (episodes={overfit_eps}); "
+            f"verified normalization stats against overfit subset."
+        )
+    else:
+        stats_json_path = dataset_dir / "meta" / "stats.json"
+        if stats_json_path.is_file():
+            disk_stats = json.loads(stats_json_path.read_text(encoding="utf-8"))
+            for stat_key in ("state_mean", "state_std", "action_mean", "action_std"):
+                if stat_key in disk_stats:
+                    disk_vec = np.asarray(disk_stats[stat_key], dtype=np.float64)
+                    meta_vec = np.asarray(json.loads(meta[stat_key]), dtype=np.float64)
+                    if not np.allclose(disk_vec, meta_vec, atol=1e-5):
+                        raise ValueError(
+                            f"Train-serve skew detected: ONNX metadata '{stat_key}' != {stats_json_path}"
+                        )
 
     print(
         f"  [PASS] Self-contained ONNX ({model_path.stat().st_size / (1024 * 1024):.2f} MB), "
-        f"13/13 metadata keys verified (backbone={meta['backbone']}, fingerprint={meta['dataset_fingerprint'][:12]}...)"
+        f"metadata verified (mode={train_mode}, backbone={meta['backbone']}, "
+        f"fingerprint={meta['dataset_fingerprint'][:12]}...)"
     )
     return meta
 

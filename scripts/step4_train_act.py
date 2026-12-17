@@ -1360,6 +1360,9 @@ def export_and_verify_onnx(
     num_joints: int,
     n_obs_steps: int,
     chunk_size: int,
+    train_mode: str = "full",
+    overfit_episodes: list[int] | None = None,
+    stats_source: str = "train_only",
 ) -> float:
     """Export self-contained FP32 CPU ONNX (dynamo=False) with embedded metadata & parity check."""
     torch.backends.mha.set_fastpath_enabled(False)
@@ -1416,6 +1419,11 @@ def export_and_verify_onnx(
         "action_mean": json.dumps(stats["action_mean"]),
         "action_std": json.dumps(stats["action_std"]),
         "dataset_fingerprint": str(dataset_fingerprint),
+        "train_mode": str(train_mode),
+        "overfit_episodes": json.dumps(
+            [int(e) for e in overfit_episodes] if overfit_episodes else []
+        ),
+        "stats_source": str(stats_source),
     }
 
     del onnx_model.metadata_props[:]
@@ -1488,7 +1496,7 @@ def export_and_verify_onnx(
     size_mb = onnx_path.stat().st_size / (1024.0 * 1024.0)
     print(
         f"[ONNX VERIFIED] Exported self-contained {onnx_path} ({size_mb:.2f} MB) | "
-        f"opset=17, dynamo=False, metadata_props={len(metadata_map)} keys | "
+        f"opset=17, dynamo=False, train_mode={train_mode}, metadata_props={len(metadata_map)} keys | "
         f"PyTorch vs ORT max_abs_diff={max_abs_diff:.6e} (< 1e-4)"
     )
     return max_abs_diff
@@ -1665,6 +1673,7 @@ def main(argv: list[str] | None = None) -> int:
 
     train_episodes: list[int] = [int(e) for e in splits.get("train", [])]
     val_episodes: list[int] = [int(e) for e in splits.get("val", [])]
+    selected_overfit_eps: list[int] = []
 
     if is_overfit:
         candidate_eps = train_episodes + [
@@ -1674,6 +1683,7 @@ def main(argv: list[str] | None = None) -> int:
         if not selected_eps:
             print("[ERROR] Dataset contains 0 episodes for --overfit-n.")
             return 1
+        selected_overfit_eps = list(selected_eps)
         train_episodes = list(selected_eps)
         val_episodes = list(selected_eps)
         # Ensure stats cover selected episodes cleanly if any came from val
@@ -2061,6 +2071,9 @@ def main(argv: list[str] | None = None) -> int:
             num_joints=num_joints,
             n_obs_steps=n_obs_steps,
             chunk_size=chunk_size,
+            train_mode="overfit" if is_overfit else "full",
+            overfit_episodes=selected_overfit_eps,
+            stats_source=str(stats.get("computed_on", "train_only")),
         )
 
         if is_overfit:
