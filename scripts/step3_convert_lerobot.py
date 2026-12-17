@@ -82,6 +82,42 @@ def trim_idle_boundaries(
     return start_idx, end_idx
 
 
+def select_active_frame_indices(
+    states: np.ndarray,
+    actions: np.ndarray,
+    eps: float = 0.5,
+    max_idle_run: int = 0,
+) -> list[int]:
+    """Return ordered frame indices after start/end trim and optional internal idle-run capping.
+
+    - max_idle_run <= 0: keeps exact legacy trim_idle_boundaries() behavior (all internal frames kept).
+    - max_idle_run > 0 : caps consecutive stationary frames inside [start_idx, end_idx) to at most
+                         max_idle_run frames while preserving all moving frames intact.
+    """
+    start_idx, end_idx = trim_idle_boundaries(states, actions, eps=eps)
+    if end_idx <= start_idx:
+        return []
+    if max_idle_run <= 0 or (end_idx - start_idx) <= 1:
+        return list(range(start_idx, end_idx))
+
+    delta_state = np.max(np.abs(np.diff(states[start_idx:end_idx], axis=0)), axis=1)
+    delta_action = np.max(np.abs(np.diff(actions[start_idx:end_idx], axis=0)), axis=1)
+    is_moving = (delta_state >= eps) | (delta_action >= eps)
+
+    kept: list[int] = [start_idx]
+    idle_run = 0
+    for offset in range(int(is_moving.shape[0])):
+        frame_idx = start_idx + offset + 1
+        if bool(is_moving[offset]):
+            idle_run = 0
+            kept.append(frame_idx)
+        else:
+            idle_run += 1
+            if idle_run <= max_idle_run:
+                kept.append(frame_idx)
+    return kept
+
+
 def compute_stratified_episode_splits(
     episode_modes: list[str],
     seed: int = 42,
@@ -234,6 +270,7 @@ def _load_raw_take(
     take_dir: Path,
     cfg: RobotConfig,
     idle_eps: float,
+    max_idle_run: int = 0,
 ) -> tuple[bool, dict[str, Any] | None, str]:
     """Parse, validate, and boundary-trim a single raw take directory."""
     meta_csv = take_dir / "meta.csv"
@@ -299,8 +336,10 @@ def _load_raw_take(
     states = np.clip(states, joint_min, joint_max)
     actions = np.clip(actions, joint_min, joint_max)
 
-    start_idx, end_idx = trim_idle_boundaries(states, actions, eps=idle_eps)
-    trimmed_len = end_idx - start_idx
+    kept_indices = select_active_frame_indices(
+        states, actions, eps=idle_eps, max_idle_run=max_idle_run
+    )
+    trimmed_len = len(kept_indices)
     min_required = cfg.control.chunk_size + cfg.control.n_obs_steps
 
     if trimmed_len < min_required:
@@ -313,7 +352,7 @@ def _load_raw_take(
 
     kept_image_paths = [
         images_dir / f"frame_{raw_frame_indices[i]:06d}.jpg"
-        for i in range(start_idx, end_idx)
+        for i in kept_indices
     ]
 
     return (
@@ -322,8 +361,8 @@ def _load_raw_take(
             "take_name": take_dir.name,
             "mode": mode,
             "image_paths": kept_image_paths,
-            "states": states[start_idx:end_idx],
-            "actions": actions[start_idx:end_idx],
+            "states": states[kept_indices],
+            "actions": actions[kept_indices],
             "raw_frames": len(raw_frame_indices),
             "trimmed_frames": trimmed_len,
         },
@@ -432,6 +471,7 @@ def convert_dataset(
     seed: int,
     idle_eps: float,
     overwrite: bool,
+    max_idle_run: int = 0,
 ) -> int:
     """Convert raw takes incrementally into LeRobot v2.1 format with train-only stats."""
     if not raw_dir.is_dir():
@@ -481,7 +521,7 @@ def convert_dataset(
         if take_dir.name in processed_map:
             continue
 
-        ok, take_data, msg = _load_raw_take(take_dir, cfg, idle_eps=idle_eps)
+        ok, take_data, msg = _load_raw_take(take_dir, cfg, idle_eps=idle_eps, max_idle_run=max_idle_run)
         if not ok or take_data is None:
             print(f"[SKIP] {take_dir.name}: {msg}")
             skipped_map[take_dir.name] = msg
@@ -955,6 +995,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Degree threshold for trimming stationary start/end dead-zones (default: 0.5)",
     )
     parser.add_argument(
+        "--max-idle-run",
+        type=int,
+        default=0,
+        help="Max consecutive stationary frames allowed inside an episode (0 disables internal trimming, default: 0)",
+    )
+    parser.add_argument(
         "--overwrite",
         action="store_true",
         help="Explicitly delete existing output dataset directory and rebuild from scratch",
@@ -995,6 +1041,9 @@ def main(argv: list[str] | None = None) -> int:
     output_dir = Path(cfg.control.lerobot_dataset_dir).expanduser()
 
     if not args.verify_only:
+        if args.max_idle_run < 0:
+            print("[ERROR] --max-idle-run must be >= 0")
+            return 1
         rc = convert_dataset(
             raw_dir=raw_dir,
             output_dir=output_dir,
@@ -1003,6 +1052,7 @@ def main(argv: list[str] | None = None) -> int:
             seed=args.seed,
             idle_eps=args.idle_eps,
             overwrite=args.overwrite,
+            max_idle_run=args.max_idle_run,
         )
         if rc != 0:
             return rc

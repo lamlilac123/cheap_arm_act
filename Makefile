@@ -25,7 +25,7 @@ EXEC_IT      := $(COMPOSE_BASE) exec $(SERVICE) $(ENTRYPOINT)
 
 .PHONY: help up up-hw up-gpu down shell build clean \
 	lint format typecheck test compose-check ci dev-check \
-	hw-prep ensure-hw test-hw calib collect convert verify-data \
+	hw-prep ensure-hw test-hw calib collect convert convert-trim verify-data \
 	overfit train test-policy deploy deploy-check
 
 help: ## Show available targets
@@ -115,6 +115,9 @@ collect: ensure-hw ## Launch teleop collector (uses camera.source from robot_con
 
 convert: ## Convert raw takes to LeRobot v2.1 Parquet+MP4 + train-only stats & verify
 	$(EXEC_T) python3 scripts/step3_convert_lerobot.py --verify
+
+convert-trim: ## Rebuild LeRobot v2.1 dataset capping internal idle runs to 3 frames & verify
+	$(EXEC_T) python3 scripts/step3_convert_lerobot.py --overwrite --max-idle-run 3 --verify
 
 verify-data: ## Re-run dataset integrity, anti-leakage & sanity grid verification only
 	$(EXEC_T) python3 scripts/step3_convert_lerobot.py --verify-only
