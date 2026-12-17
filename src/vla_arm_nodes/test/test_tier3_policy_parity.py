@@ -17,16 +17,9 @@ import pytest
 
 from scripts import step3_convert_lerobot
 from vla_arm_nodes.config_schema import (
-    DEFAULT_HOME_POSE,
-    DEFAULT_JOINT_MAX,
-    DEFAULT_JOINT_MIN,
     IMG_HEIGHT,
     IMG_WIDTH,
-    MCU_WATCHDOG_TIMEOUT_MS,
     NUM_JOINTS,
-    PWM_FREQ_HZ,
-    PWM_MAX_US,
-    PWM_MIN_US,
     load_config,
 )
 from vla_arm_nodes.policy_runner import (
@@ -520,7 +513,12 @@ def test_protocol_and_config_constants_match_firmware_main_cpp() -> None:
         assert match is not None, f"Array {name} not found in firmware/main.cpp"
         return [int(tok.strip(), 0) for tok in match.group(1).split(",")]
 
-    assert _extract_int(r"constexpr\s+uint8_t\s+NUM_JOINTS\s*=\s*(\w+);") == NUM_JOINTS
+    cfg = load_config(path=REPO_CONFIG_PATH)
+
+    assert (
+        _extract_int(r"constexpr\s+uint8_t\s+NUM_JOINTS\s*=\s*(\w+);")
+        == cfg.arm.num_joints
+    )
     assert (
         _extract_int(r"constexpr\s+uint8_t\s+PACKET_HEADER\s*=\s*(\w+);")
         == PACKET_HEADER
@@ -528,17 +526,24 @@ def test_protocol_and_config_constants_match_firmware_main_cpp() -> None:
     assert _extract_int(r"constexpr\s+size_t\s+PACKET_SIZE\s*=\s*(\w+);") == PACKET_SIZE
     assert _extract_int(r"constexpr\s+uint8_t\s+CRC8_POLY\s*=\s*(\w+);") == CRC8_POLY
     assert _extract_int(r"constexpr\s+uint8_t\s+CRC8_INIT\s*=\s*(\w+);") == CRC8_INIT
-    assert _extract_array("HOME_ANGLES") == DEFAULT_HOME_POSE
-    assert _extract_array("JOINT_MIN") == DEFAULT_JOINT_MIN
-    assert _extract_array("JOINT_MAX") == DEFAULT_JOINT_MAX
+    assert _extract_array("HOME_ANGLES") == list(cfg.arm.home_pose)
+    assert _extract_array("JOINT_MIN") == list(cfg.arm.joint_min)
+    assert _extract_array("JOINT_MAX") == list(cfg.arm.joint_max)
     assert (
-        _extract_int(r"constexpr\s+uint32_t\s+PWM_FREQ_HZ\s*=\s*(\d+);") == PWM_FREQ_HZ
+        _extract_int(r"constexpr\s+uint32_t\s+PWM_FREQ_HZ\s*=\s*(\d+);")
+        == cfg.arm.pwm_freq_hz
     )
-    assert _extract_int(r"constexpr\s+uint32_t\s+PWM_MIN_US\s*=\s*(\d+);") == PWM_MIN_US
-    assert _extract_int(r"constexpr\s+uint32_t\s+PWM_MAX_US\s*=\s*(\d+);") == PWM_MAX_US
+    assert (
+        _extract_int(r"constexpr\s+uint32_t\s+PWM_MIN_US\s*=\s*(\d+);")
+        == cfg.arm.pwm_min_us
+    )
+    assert (
+        _extract_int(r"constexpr\s+uint32_t\s+PWM_MAX_US\s*=\s*(\d+);")
+        == cfg.arm.pwm_max_us
+    )
     assert (
         _extract_int(r"WATCHDOG_TIMEOUT_TICKS\s*=\s*pdMS_TO_TICKS\((\d+)\);")
-        == MCU_WATCHDOG_TIMEOUT_MS
+        == cfg.serial.mcu_watchdog_timeout_ms
     )
 
 
