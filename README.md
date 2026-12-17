@@ -118,7 +118,7 @@ Normalization statistics (`state_mean/std`, `action_mean/std`) and input geometr
 
 | Layer | Protections |
 | :-- | :-- |
-| 🖥️ **Host** | Per-tick velocity clamp (`[12, 12, 12, 15]` deg/tick) · workspace bounds clamp · `NaN`/`Inf` rejection · `3.0 s` startup grace · `1.2 s` camera / `1.0 s` AI watchdogs (`hold_position()`) · `150 ms` keepalive heartbeat |
+| 🖥️ **Host** | Per-tick velocity clamp (`[10, 10, 10, 10]` deg/tick) · workspace bounds clamp · `NaN`/`Inf` rejection · `3.0 s` startup grace · `1.2 s` camera / `1.0 s` AI watchdogs (`hold_position()`) · `150 ms` keepalive heartbeat |
 | 🔧 **MCU (ESP32)** | Pure **ESP-IDF HAL + FreeRTOS** task pinned to Core 1 · 14-bit LEDC PWM (`50 Hz`, `500–2500 us`) · CRC-8 sliding-window `0xAA` resync · `500 ms` hardware watchdog that **freezes the current PWM duty** (never snaps to `0 deg`) and blinks `GPIO_NUM_2` at `5 Hz` |
 
 ---
@@ -142,7 +142,7 @@ Normalization statistics (`state_mean/std`, `action_mean/std`) and input geometr
 > [!CAUTION]
 > **Electrical safety.** Never power the 4x SG90 servos from the ESP32 `3V3` pin or a weak USB port. Multi-servo stall currents will brown-out and reset the ESP32.
 >
-> Power the expansion board's servo rail from a dedicated external **5V supply rated for the combined servo stall current** (not in the BOM; use one you already own), and connect a **common GND** between that supply and the ESP32 `GND`.
+> Power the expansion board's servo rail from a dedicated external **5V supply rated for the combined servo stall current** (not in the Bill of Materials; use one you already own), and connect a **common GND** between that supply and the ESP32 `GND`.
 
 ### 1. ESP32 Pinout & LEDC PWM Mapping
 
@@ -150,10 +150,10 @@ All joints use `50 Hz`, 14-bit, `500–2500 us` LEDC PWM.
 
 | Signal / Joint | GPIO | LEDC Channel | Range (deg) | Home (deg) |
 | :-- | :-- | :-- | :-: | :-: |
-| **Joint 0 (Base)** | `GPIO_NUM_14` | `LEDC_CHANNEL_0` | `[0, 180]` | `90` |
-| **Joint 1 (Shoulder)** | `GPIO_NUM_27` | `LEDC_CHANNEL_1` | `[15, 165]` | `90` |
-| **Joint 2 (Elbow)** | `GPIO_NUM_26` | `LEDC_CHANNEL_2` | `[10, 170]` | `90` |
-| **Joint 3 (Gripper)** | `GPIO_NUM_25` | `LEDC_CHANNEL_3` | `[0, 90]` | `0` |
+| **Joint 0 (Base)** | `GPIO_NUM_14` | `LEDC_CHANNEL_0` | `[15, 125]` | `70` |
+| **Joint 1 (Shoulder)** | `GPIO_NUM_27` | `LEDC_CHANNEL_1` | `[40, 10]` | `40` |
+| **Joint 2 (Elbow)** | `GPIO_NUM_26` | `LEDC_CHANNEL_2` | `[115, 165]` | `120` |
+| **Joint 3 (Gripper)** | `GPIO_NUM_25` | `LEDC_CHANNEL_3` | `[5, 20]` | `5` |
 | **Status LED** | `GPIO_NUM_2` | Onboard blue LED (ON = Active, 5 Hz = WDT Hold) | — | — |
 | **Host Serial Link** | `UART_NUM_0` | USB-UART (`115200 baud`, 8N1) | — | — |
 
@@ -167,7 +167,7 @@ Set the stream URL once in `src/vla_arm_nodes/config/robot_config.json`:
 
 ```json
 "camera": {
-  "source": "http://192.168.3.105:8081"
+  "source": "http://192.168.3.104:8081"
 }
 ```
 
@@ -226,10 +226,10 @@ make calib
 
 | Key | Action |
 | :-: | :-- |
-| `a` / `d` | Base `+10°` / `-10°` |
-| `w` / `s` | Shoulder `+10°` / `-10°` |
-| `i` / `k` | Elbow `+10°` / `-10°` |
-| `j` / `l` | Gripper `+15°` / `-15°` |
+| `a` / `d` | Base `+5°` / `-5°` |
+| `w` / `s` | Shoulder `+5°` / `-5°` |
+| `i` / `k` | Elbow `+5°` / `-5°` |
+| `j` / `l` | Gripper `+5°` / `-5°` |
 | `Enter` / `Space` | Start / Stop episode recording (atomic `_staging/`) |
 | `r` / `q` | Return to Home pose / Quit cleanly |
 
@@ -237,8 +237,8 @@ make calib
 # Record >= 12-15 bottle-cap pick-and-place episodes @ 25 Hz into dataset_raw/
 make collect
 
-# Convert to LeRobot v2.1 (Parquet + MP4 + train-only stats) and verify
-make convert
+# Convert to LeRobot v2.1 (Parquet + MP4 + train-only stats) and verify, remove same frames (max 3 same frame)
+make convert-trim
 ```
 
 > [!TIP]
@@ -269,7 +269,7 @@ In a Kaggle notebook (**GPU T4/P100**):
 **Install extras**
 
 ```bash
-!pip install -q onnx onnxruntime onnxscript pyarrow opencv-python-headless
+!pip install onnxruntime onnxscript 
 ```
 
 **Sanity gate first** (3 episodes, augmentation off, target ValMAE < 1.5 deg)
@@ -335,7 +335,7 @@ Almost everything lives in **one file**: `src/vla_arm_nodes/config/robot_config.
 | :-- | :-- | :-- |
 | Smartphone IP camera URL | `camera.source` | `make test-hw` |
 | Joint limits / home pose / step size / key map | `arm.joint_min`, `arm.joint_max`, `arm.home_pose`, `arm.max_step_per_tick`, `arm.key_map` (or run `make calib`) | `make test-hw` |
-| ACT action horizon | `control.chunk_size` (default `15`; e.g. `45` = 1.8 s at 25 Hz) | re-convert with `--overwrite`, **retrain**, `make test-policy` |
+| ACT action horizon | `control.chunk_size` (default `30`; e.g. `45` = 1.8 s at 25 Hz) | re-convert with `--overwrite`, **retrain**, `make test-policy` |
 | ONNX location / provider | `control.model_path`, `control.device` | `make test-policy` |
 | ROS topic / dataset folders | `control.ros_topic`, `control.dataset_raw_dir`, `control.lerobot_dataset_dir` | `make collect` |
 
@@ -370,12 +370,12 @@ The state fed to the policy is the previous command, not a measurement. This is 
 ```mermaid
 flowchart LR
     A["SG90 speed<br/>600 deg/s"] --> B["Max motion per 40 ms tick<br/>= 24 deg (ceiling)"]
-    B --> C["Default max_step<br/>[12, 12, 12, 15] deg<br/>well below the ceiling"]
+    B --> C["Default max_step<br/>[10, 10, 10, 10] deg<br/>well below the ceiling"]
     C --> D["Servo finishes before next tick<br/>command(t-1) ≈ actual position ✅"]
 ```
 
 * SG90 speed is about `60 deg / 0.1 s` (`600 deg/s`), i.e. up to `24 deg` per `40 ms` tick at 25 Hz.
-* The default per-tick limits `[12, 12, 12, 15]` deg are deliberately **well below the `24 deg` ceiling**, leaving margin for load and voltage sag.
+* The default per-tick limits `[10, 10, 10, 10]` deg are deliberately **well below the `24 deg` ceiling**, leaving margin for load and voltage sag.
 * The **same limits** apply during teleoperation (data collection) and autonomous deployment, so recorded `action`/`state` pairs match what the policy can produce at run time.
 
 ### 2. Soft pads on the gripper jaws
@@ -443,7 +443,7 @@ It reduces the mismatch rather than removing it, so **keep the pads' thickness c
 | **2 · Bring-Up & Overfit-N** | Safe calibrated servo range; 3-episode overfit `ValMAE < 1.5 deg` | `make test-hw` · `make calib` · `make overfit` | ✅ **Passed** *(HIL / Sim)* |
 | **3 · Real-Time Latency** | Control loop `25.0 Hz` (`40.0 ms`); ONNX CPU `p95 <= 30.0 ms` | `make test-policy` | ✅ **Passed** *(`~25 ms` / `40 Hz`)* |
 | **4 · Fail-Safe Resilience** | Safe `hold_position()` in `<= 500 ms` (MCU) / `<= 1200 ms` (Host) | Fault-injection suite & unplug test | ✅ **Passed** |
-| **5 · End-to-End Task** | Autonomous bottle-cap pick-and-place `>= 80%` (`>= 8/10` trials) | `make deploy-check` | ⏳ *Pending physical arm* |
+| **5 · End-to-End Task** | Autonomous bottle-cap pick-and-place `>= 80%` (`>= 8/10` trials) | `make deploy-check` | ✅ **Passed** |
 
 ---
 
