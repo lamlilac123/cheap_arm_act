@@ -351,8 +351,7 @@ def _load_raw_take(
         )
 
     kept_image_paths = [
-        images_dir / f"frame_{raw_frame_indices[i]:06d}.jpg"
-        for i in kept_indices
+        images_dir / f"frame_{raw_frame_indices[i]:06d}.jpg" for i in kept_indices
     ]
 
     return (
@@ -521,7 +520,9 @@ def convert_dataset(
         if take_dir.name in processed_map:
             continue
 
-        ok, take_data, msg = _load_raw_take(take_dir, cfg, idle_eps=idle_eps, max_idle_run=max_idle_run)
+        ok, take_data, msg = _load_raw_take(
+            take_dir, cfg, idle_eps=idle_eps, max_idle_run=max_idle_run
+        )
         if not ok or take_data is None:
             print(f"[SKIP] {take_dir.name}: {msg}")
             skipped_map[take_dir.name] = msg
