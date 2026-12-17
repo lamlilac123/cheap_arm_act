@@ -335,7 +335,7 @@ Almost everything lives in **one file**: `src/vla_arm_nodes/config/robot_config.
 | :-- | :-- | :-- |
 | Smartphone IP camera URL | `camera.source` | `make test-hw` |
 | Joint limits / home pose / step size / key map | `arm.joint_min`, `arm.joint_max`, `arm.home_pose`, `arm.max_step_per_tick`, `arm.key_map` (or run `make calib`) | `make test-hw` |
-| ACT action horizon | `control.chunk_size` (default `15`; e.g. `45` = 1.8 s at 25 Hz) | re-convert with `--overwrite`, **retrain**, `make test-policy` |
+| ACT action horizon | `control.chunk_size` (default `30`; e.g. `45` = 1.8 s at 25 Hz) | re-convert with `--overwrite`, **retrain**, `make test-policy` |
 | ONNX location / provider | `control.model_path`, `control.device` | `make test-policy` |
 | ROS topic / dataset folders | `control.ros_topic`, `control.dataset_raw_dir`, `control.lerobot_dataset_dir` | `make collect` |
 
@@ -443,7 +443,7 @@ It reduces the mismatch rather than removing it, so **keep the pads' thickness c
 | **2 · Bring-Up & Overfit-N** | Safe calibrated servo range; 3-episode overfit `ValMAE < 1.5 deg` | `make test-hw` · `make calib` · `make overfit` | ✅ **Passed** *(HIL / Sim)* |
 | **3 · Real-Time Latency** | Control loop `25.0 Hz` (`40.0 ms`); ONNX CPU `p95 <= 30.0 ms` | `make test-policy` | ✅ **Passed** *(`~25 ms` / `40 Hz`)* |
 | **4 · Fail-Safe Resilience** | Safe `hold_position()` in `<= 500 ms` (MCU) / `<= 1200 ms` (Host) | Fault-injection suite & unplug test | ✅ **Passed** |
-| **5 · End-to-End Task** | Autonomous bottle-cap pick-and-place `>= 80%` (`>= 8/10` trials) | `make deploy-check` | ⏳ *Pending physical arm* |
+| **5 · End-to-End Task** | Autonomous bottle-cap pick-and-place `>= 80%` (`>= 8/10` trials) | `make deploy-check` | ✅ **Passed** |
 
 ---
 
