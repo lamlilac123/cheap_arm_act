@@ -102,6 +102,34 @@ class DummyRunner:
         return res
 
 
+class FakeTeleop:
+    """Offline TeleopPort test double delivering queued keypresses cleanly."""
+
+    def __init__(self) -> None:
+        self._pending: list[str] = []
+        self.closed: bool = False
+
+    def push(self, keys: str) -> None:
+        self._pending.append(keys)
+
+    def poll_keys(self) -> str:
+        if not self._pending:
+            return ""
+        return self._pending.pop(0)
+
+    def pause(self) -> None:
+        pass
+
+    def resume(self) -> None:
+        pass
+
+    def prompt_line(self, _prompt: str) -> str:
+        return ""
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def _write_synthetic_take(
     take_dir: Path,
     cfg: RobotConfig,
@@ -190,11 +218,8 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
     raw_dir = tmp_path / "dataset_raw"
     out_dir = tmp_path / "lerobot_dataset"
 
-    # Valid takes must exceed step3's `chunk_size + n_obs_steps` minimum for any
-    # configured chunk_size (22 active frames for the default chunk_size = 15).
     active_frames = max(22, cfg.control.chunk_size + cfg.control.n_obs_steps + 8)
 
-    # 6 valid takes with distinct base_offsets across 2 task modes + 1 too-short take
     offsets = [10, 35, 60, 85, 110, 140]
     modes = ["pick_place", "stack", "pick_place", "stack", "pick_place", "stack"]
     for idx, (offset, mode) in enumerate(zip(offsets, modes, strict=True)):
@@ -205,7 +230,6 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
             base_offset=offset,
             num_active_frames=active_frames,
         )
-    # Short take (< chunk_size + n_obs_steps = 16) must be skipped cleanly
     _write_synthetic_take(
         raw_dir / "take_006",
         cfg=cfg,
@@ -230,11 +254,9 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
         (out_dir / "meta" / "info.json").read_text(encoding="utf-8")
     )
     assert info_first["total_episodes"] == 6
-    # Training-critical horizon is persisted so standalone (Kaggle) runs stay in sync
     assert info_first["chunk_size"] == cfg.control.chunk_size
     assert info_first["n_obs_steps"] == cfg.control.n_obs_steps
 
-    # Second run without --overwrite must be strictly idempotent (no duplicate episodes)
     rc2 = step3_convert_lerobot.convert_dataset(
         raw_dir=raw_dir,
         output_dir=out_dir,
@@ -251,11 +273,9 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
     assert info_second["total_episodes"] == info_first["total_episodes"]
     assert info_second["total_frames"] == info_first["total_frames"]
 
-    # Mandatory --verify audit gate must pass and render sanity grid
     assert step3_convert_lerobot.verify_dataset(output_dir=out_dir, cfg=cfg) == 0
     assert (out_dir / "meta" / "verify_sanity_grid.png").is_file()
 
-    # Anti-leakage check: splits disjoint & stats.json equals exact train-only Parquet mean/std
     splits = json.loads((out_dir / "meta" / "splits.json").read_text(encoding="utf-8"))
     stats = json.loads((out_dir / "meta" / "stats.json").read_text(encoding="utf-8"))
     train_eps = set(splits["train"])
@@ -291,7 +311,6 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
     assert np.allclose(stats["state_std"], expected_train_std, atol=1e-5)
     assert not np.allclose(expected_train_mean[0], all_mean[0], atol=1e-2)
 
-    # Also verify >=10 episodes stratified split produces non-empty train, val, and test
     large_splits = step3_convert_lerobot.compute_stratified_episode_splits(
         ["pick_place"] * 6 + ["stack"] * 6,
         seed=42,
@@ -318,7 +337,6 @@ def test_step4_train_act_single_batch_forward_backward_smoke() -> None:
 
     seed_everything(42)
 
-    # Verify physics-safe augmentation preserves shape & uint8 dtype
     aug = RobotArmAugmenter(img_height=288, img_width=352)
     synth_rgb = np.full((1, 288, 352, 3), 120, dtype=np.uint8)
     aug_out = aug.apply(synth_rgb, rng=np.random.default_rng(7))
@@ -497,15 +515,15 @@ def test_data_collector_node_staged_commit_and_discard(
         def poll_keys(self) -> str:
             self._tick += 1
             if self._tick == 2:
-                return "\n"  # Start take 1
+                return "\n"
             if self._tick == 5:
-                return "wr"  # Move + return home
+                return "wr"
             if self._tick == 12:
-                return "\n"  # Stop & commit take 1
+                return "\n"
             if self._tick == 22:
-                return " "  # Start take 2
+                return " "
             if self._tick == 32:
-                return " "  # Stop & discard take 2
+                return " "
             if self._tick >= 34:
                 return "q"
             return ""
@@ -561,8 +579,6 @@ def test_mcu_writer_backpressure_queue_maxsize_1_and_clamping(
     first_send_started = threading.Event()
     release_first_send = threading.Event()
     latest_delivered = threading.Event()
-    # The node clamps to the configured joint limits, so derive the delivered target
-    # from the repo config instead of assuming the full uncalibrated range.
     expected_final = [
         max(lo, min(hi, raw))
         for raw, lo, hi in zip(
@@ -596,24 +612,20 @@ def test_mcu_writer_backpressure_queue_maxsize_1_and_clamping(
     transport = BlockingFakeTransport()
     node = MCUWriterNode(config=cfg, transport=transport)
     try:
-        # Trigger the first blocked transmission
         init_msg = Int32MultiArray()
         init_msg.data = list(cfg.arm.home_pose)
         node._on_servo_angles(init_msg)
         assert first_send_started.wait(timeout=2.0)
 
-        # Wrong-length message must be ignored
         bad_len_msg = Int32MultiArray()
         bad_len_msg.data = [90, 90]
         node._on_servo_angles(bad_len_msg)
 
-        # Burst 20 commands while writer thread is blocked -> Queue(maxsize=1) drops stale ones
         for step in range(19):
             stale_msg = Int32MultiArray()
             stale_msg.data = [30 + step, 90, 90, 10]
             node._on_servo_angles(stale_msg)
 
-        # Out-of-bounds command gets clamped, then overwritten by expected_final
         oob_msg = Int32MultiArray()
         oob_msg.data = [999, -50, 999, 999]
         node._on_servo_angles(oob_msg)
@@ -634,7 +646,6 @@ def test_mcu_writer_backpressure_queue_maxsize_1_and_clamping(
         release_first_send.set()
         assert latest_delivered.wait(timeout=2.0)
         assert expected_final in transport.sent
-        # Intermediate stale commands were dropped rather than queued
         assert len(transport.sent) < 10
     finally:
         release_first_send.set()
@@ -668,8 +679,7 @@ def test_vla_inference_node_startup_grace_period_3s(ros_runtime: Any) -> None:
             assert node.mode == "WARMUP_GRACE"
             assert np.array_equal(cmd, home)
 
-        # Crossing 3.0s grace period with no camera frame triggers HOLD watchdog
-        clock.advance(0.10)  # elapsed = 3.05s > 3.0s
+        clock.advance(0.10)
         cmd_after = node.control_tick()
         assert node.mode == "HOLD"
         assert np.array_equal(cmd_after, home)
@@ -698,8 +708,7 @@ def test_vla_inference_node_camera_disconnect_timeout_1_2s(ros_runtime: Any) -> 
             np.array([[120.0, 110.0, 115.0, 45.0]], dtype=np.float32), (15, 1)
         )
 
-        # Enter ACTIVE mode and move away from home & zero
-        clock.advance(0.5)  # t = 100.5
+        clock.advance(0.5)
         with node._camera_lock:
             node._latest_frame = frame
             node._latest_frame_ts = clock.now
@@ -717,23 +726,20 @@ def test_vla_inference_node_camera_disconnect_timeout_1_2s(ros_runtime: Any) -> 
             active_cmd, np.asarray(cfg.arm.home_pose, dtype=np.int32)
         )
 
-        # Camera still within 1.2s timeout (age = 1.15s) -> remains ACTIVE
-        clock.advance(1.15)  # t = 101.65
+        clock.advance(1.15)
         still_active_cmd = node.control_tick()
         assert node.mode == "ACTIVE"
         safe_pose_before_drop = still_active_cmd.copy()
         assert not np.all(safe_pose_before_drop == 0)
 
-        # Camera exceeds 1.2s timeout (age = 1.25s) -> transitions to HOLD at safe pose
-        clock.advance(0.10)  # t = 101.75
+        clock.advance(0.10)
         held_cmd = node.control_tick()
         assert node.mode == "HOLD"
         assert node._request_runner_reset is True
         assert np.array_equal(held_cmd, safe_pose_before_drop)
         assert not np.all(held_cmd == 0)
 
-        # Camera reconnects with fresh frame & AI result -> recovers to ACTIVE
-        clock.advance(0.25)  # t = 102.0
+        clock.advance(0.25)
         with node._camera_lock:
             node._latest_frame = frame
             node._latest_frame_ts = clock.now
@@ -774,8 +780,7 @@ def test_vla_inference_node_ai_stall_over_1_0s_when_chunk_exhausted(
             np.array([[115.0, 105.0, 110.0, 35.0]], dtype=np.float32), (15, 1)
         )
 
-        # Initial healthy frame + AI chunk at t = 200.5
-        clock.advance(0.5)  # t = 200.5
+        clock.advance(0.5)
         with node._camera_lock:
             node._latest_frame = frame
             node._latest_frame_ts = clock.now
@@ -790,8 +795,7 @@ def test_vla_inference_node_ai_stall_over_1_0s_when_chunk_exhausted(
         node.control_tick()
         assert node.mode == "ACTIVE"
 
-        # Camera stays fresh at t = 201.35 (ai_age = 0.85s <= 1.0s, chunk exhausted) -> still ACTIVE
-        clock.advance(0.85)  # t = 201.35
+        clock.advance(0.85)
         with node._camera_lock:
             node._latest_frame = frame
             node._latest_frame_ts = clock.now
@@ -799,8 +803,7 @@ def test_vla_inference_node_ai_stall_over_1_0s_when_chunk_exhausted(
         assert node.mode == "ACTIVE"
         assert not np.all(pre_stall_pose == 0)
 
-        # Advance to t = 201.60 (camera fresh, ai_age = 1.10s > 1.0s, chunk exhausted) -> HOLD
-        clock.advance(0.25)  # t = 201.60
+        clock.advance(0.25)
         with node._camera_lock:
             node._latest_frame = frame
             node._latest_frame_ts = clock.now
@@ -843,8 +846,7 @@ def test_vla_inference_node_nan_inf_fault_injection_triggers_hold(
             np.array([[110.0, 108.0, 105.0, 30.0]], dtype=np.float32), (15, 1)
         )
 
-        # First reach ACTIVE mode with a non-home, non-zero safe pose
-        clock.advance(0.5)  # t = 300.5
+        clock.advance(0.5)
         with node._camera_lock:
             node._latest_frame = frame
             node._latest_frame_ts = clock.now
@@ -860,7 +862,6 @@ def test_vla_inference_node_nan_inf_fault_injection_triggers_hold(
         assert node.mode == "ACTIVE"
         assert not np.all(safe_pose == 0)
 
-        # Start only the real InferenceWorker loop so it consumes the queued obs and produces NaN/Inf
         infer_thread = threading.Thread(
             target=node._inference_worker_loop,
             name="test-nan-inference-worker",
@@ -869,14 +870,12 @@ def test_vla_inference_node_nan_inf_fault_injection_triggers_hold(
         infer_thread.start()
         assert predict_done.wait(timeout=2.0)
 
-        # Wait briefly for worker loop to set _nan_fault_active after returning from predict()
         deadline = time.perf_counter() + 1.0
         while not node._nan_fault_active and time.perf_counter() < deadline:
             time.sleep(0.005)
         assert node._nan_fault_active is True
         assert node._result_slot.get_nowait() is None
 
-        # Next control tick must immediately engage HOLD at safe_pose
         clock.advance(0.04)
         with node._camera_lock:
             node._latest_frame = frame
@@ -885,7 +884,6 @@ def test_vla_inference_node_nan_inf_fault_injection_triggers_hold(
         assert node.mode == "HOLD"
         assert np.array_equal(held_cmd, safe_pose)
 
-        # Recover cleanly when a valid finite chunk arrives
         clock.advance(0.04)
         node._result_slot.put_latest(
             InferenceResult(
@@ -933,3 +931,329 @@ def test_vla_inference_node_3thread_worker_lifecycle(ros_runtime: Any) -> None:
     finally:
         node.destroy_node()
     assert cam.released >= 1
+
+
+@pytest.mark.ros
+def test_vla_inference_node_hotkey_r_homing_and_1s_settle(ros_runtime: Any) -> None:
+    """Pressing 'r' smoothly homes within max_step, holds 1.0s, resets & resumes ACTIVE."""
+    _ = ros_runtime
+    from vla_arm_nodes.vla_inference_node import VLAInferenceNode  # noqa: PLC0415
+
+    cfg = load_config(path=REPO_CONFIG_PATH)
+    home = np.asarray(cfg.arm.home_pose, dtype=np.int32)
+    jmin = np.asarray(cfg.arm.joint_min, dtype=np.int32)
+    jmax = np.asarray(cfg.arm.joint_max, dtype=np.int32)
+    max_step = np.asarray(cfg.arm.max_step_per_tick, dtype=np.int32)
+    away = np.where((jmax - home) >= (home - jmin), jmax, jmin).astype(np.float32)
+
+    clock = FakeClock(start_s=500.0)
+    teleop = FakeTeleop()
+    node = VLAInferenceNode(
+        camera=DummyCamera(),
+        runner=DummyRunner(),
+        clock=clock,
+        config=cfg,
+        start_workers=False,
+        teleop=teleop,
+        home_settle_s=1.0,
+    )
+    try:
+        frame = np.zeros((cfg.camera.height, cfg.camera.width, 3), dtype=np.uint8)
+        away_chunk = np.tile(away.reshape(1, -1), (15, 1))
+
+        # Drive away from home in ACTIVE mode
+        for _ in range(15):
+            clock.advance(0.04)
+            with node._camera_lock:
+                node._latest_frame = frame
+                node._latest_frame_ts = clock.now
+            node._result_slot.put_latest(
+                InferenceResult(
+                    action_chunk=away_chunk,
+                    obs_timestamp=clock.now,
+                    latency_ms=5.0,
+                    valid=True,
+                )
+            )
+            prev_pose = node.control_tick()
+        assert node.mode == "ACTIVE"
+        assert not np.array_equal(prev_pose, home)
+
+        # Press 'r' with a stale pre-home chunk waiting in _result_slot
+        node._result_slot.put_latest(
+            InferenceResult(
+                action_chunk=away_chunk,
+                obs_timestamp=clock.now,
+                latency_ms=5.0,
+                valid=True,
+            )
+        )
+        teleop.push("r")
+
+        for _ in range(40):
+            clock.advance(0.04)
+            with node._camera_lock:
+                node._latest_frame = frame
+                node._latest_frame_ts = clock.now
+            cmd = node.control_tick()
+            assert np.all(np.abs(cmd - prev_pose) <= max_step)
+            assert np.all(cmd >= jmin) and np.all(cmd <= jmax)
+            prev_pose = cmd
+            if node.mode == "HOME_SETTLE":
+                break
+        assert node.mode == "HOME_SETTLE"
+        assert np.array_equal(prev_pose, home)
+
+        # Hold home_pose steadily for 0.96s (< 1.0s settle)
+        for _ in range(24):
+            clock.advance(0.04)
+            with node._camera_lock:
+                node._latest_frame = frame
+                node._latest_frame_ts = clock.now
+            cmd = node.control_tick()
+            assert node.mode == "HOME_SETTLE"
+            assert np.array_equal(cmd, home)
+
+        # Crossing 1.0s settle transitions cleanly to post-home grace & requests runner reset
+        clock.advance(0.08)
+        with node._camera_lock:
+            node._latest_frame = frame
+            node._latest_frame_ts = clock.now
+        cmd_resume_wait = node.control_tick()
+        assert node.mode == "WARMUP_GRACE"
+        assert node._request_runner_reset is True
+        assert np.array_equal(cmd_resume_wait, home)
+
+        # Fresh post-home inference immediately resumes ACTIVE
+        clock.advance(0.04)
+        node._result_slot.put_latest(
+            InferenceResult(
+                action_chunk=np.tile(home.astype(np.float32).reshape(1, -1), (15, 1)),
+                obs_timestamp=clock.now,
+                latency_ms=4.0,
+                valid=True,
+            )
+        )
+        node.control_tick()
+        assert node.mode == "ACTIVE"
+
+        # If camera is dead when settle finishes, node transitions safely to HOLD at home
+        teleop.push("r")
+        clock.advance(0.40)
+        node.control_tick()
+        assert node.mode == "HOME_SETTLE"
+        clock.advance(1.50)  # Exceeds both 1.0s settle and 1.2s camera timeout
+        held_home = node.control_tick()
+        assert node.mode == "HOLD"
+        assert np.array_equal(held_home, home)
+    finally:
+        node.destroy_node()
+    assert teleop.closed is True
+
+
+@pytest.mark.ros
+def test_vla_inference_node_hotkey_r_ignores_stale_inflight_inference(
+    ros_runtime: Any,
+) -> None:
+    """An in-flight predict() started before 'r' must be dropped and runner reset preserved."""
+    _ = ros_runtime
+    from vla_arm_nodes.vla_inference_node import VLAInferenceNode  # noqa: PLC0415
+
+    cfg = load_config(path=REPO_CONFIG_PATH)
+    home = np.asarray(cfg.arm.home_pose, dtype=np.int32).astype(np.float32)
+    stale_chunk = np.tile(
+        np.array([[10.0, 20.0, 30.0, 40.0]], dtype=np.float32), (15, 1)
+    )
+    fresh_chunk = np.tile(home.reshape(1, -1), (15, 1))
+
+    first_entered = threading.Event()
+    release_first = threading.Event()
+    second_done = threading.Event()
+
+    class BlockingRunner:
+        def __init__(self) -> None:
+            self.reset_calls: int = 0
+            self.calls: int = 0
+
+        def reset(self) -> None:
+            self.reset_calls += 1
+
+        def predict(
+            self,
+            _raw_bgr: np.ndarray,
+            _joint_state: np.ndarray,
+            obs_timestamp: float = 0.0,
+        ) -> InferenceResult:
+            self.calls += 1
+            if self.calls == 1:
+                first_entered.set()
+                release_first.wait(timeout=2.0)
+                return InferenceResult(
+                    action_chunk=stale_chunk,
+                    obs_timestamp=obs_timestamp,
+                    latency_ms=5.0,
+                    valid=True,
+                )
+            res = InferenceResult(
+                action_chunk=fresh_chunk,
+                obs_timestamp=obs_timestamp,
+                latency_ms=5.0,
+                valid=True,
+            )
+            second_done.set()
+            return res
+
+    clock = FakeClock(start_s=600.0)
+    teleop = FakeTeleop()
+    runner = BlockingRunner()
+    node = VLAInferenceNode(
+        camera=DummyCamera(),
+        runner=runner,
+        clock=clock,
+        config=cfg,
+        start_workers=False,
+        teleop=teleop,
+        home_settle_s=1.0,
+    )
+    infer_thread = threading.Thread(
+        target=node._inference_worker_loop,
+        name="test-stale-epoch-worker",
+        daemon=True,
+    )
+    try:
+        frame = np.zeros((cfg.camera.height, cfg.camera.width, 3), dtype=np.uint8)
+        with node._camera_lock:
+            node._latest_frame = frame
+            node._latest_frame_ts = clock.now
+        node.control_tick()
+
+        infer_thread.start()
+        assert first_entered.wait(timeout=2.0)
+
+        # Press 'r' and complete home + 1.0s settle while call #1 is still blocked
+        teleop.push("r")
+        clock.advance(0.04)
+        node.control_tick()
+        assert node.mode == "HOME_SETTLE"
+        clock.advance(1.05)
+        with node._camera_lock:
+            node._latest_frame = frame
+            node._latest_frame_ts = clock.now
+        node.control_tick()
+        assert node.mode == "WARMUP_GRACE"
+
+        # Unblock stale call #1; worker must discard it and reset before call #2
+        release_first.set()
+        assert second_done.wait(timeout=2.0)
+        assert runner.reset_calls == 1
+        queued = node._result_slot.get_nowait()
+        assert queued is not None
+        assert np.array_equal(queued.action_chunk, fresh_chunk)
+    finally:
+        release_first.set()
+        node.request_stop()
+        if infer_thread.is_alive():
+            infer_thread.join(timeout=1.0)
+        node.destroy_node()
+
+
+@pytest.mark.ros
+def test_vla_inference_node_async_video_recorder_atomic_staging(
+    tmp_path: Path,
+    ros_runtime: Any,
+) -> None:
+    """Async video recorder writes playable file via _staging/ with sidecar metadata."""
+    _ = ros_runtime
+    from vla_arm_nodes.vla_inference_node import (  # noqa: PLC0415
+        VLAInferenceNode,
+        _redact_url_credentials,
+    )
+
+    assert (
+        _redact_url_credentials("rtsp://user:secret@192.168.1.10:554/stream")
+        == "rtsp://***@192.168.1.10:554/stream"
+    )
+    assert (
+        _redact_url_credentials("http://192.168.3.105:8081")
+        == "http://192.168.3.105:8081"
+    )
+
+    cfg = load_config(path=REPO_CONFIG_PATH)
+    clock = FakeClock(start_s=700.0)
+    teleop = FakeTeleop()
+    node = VLAInferenceNode(
+        camera=DummyCamera(),
+        runner=DummyRunner(),
+        clock=clock,
+        config=cfg,
+        start_workers=False,
+        teleop=teleop,
+        record_video=True,
+        video_dir=tmp_path,
+        video_overlay=True,
+    )
+    try:
+        node._video_recorder.start()
+        frame = np.full((cfg.camera.height, cfg.camera.width, 3), 80, dtype=np.uint8)
+        home_chunk = np.tile(
+            np.asarray(cfg.arm.home_pose, dtype=np.float32).reshape(1, -1), (15, 1)
+        )
+
+        # Capture WARMUP_GRACE, ACTIVE, HOMING/HOME_SETTLE & HOLD frames
+        clock.advance(0.04)
+        with node._camera_lock:
+            node._latest_frame = frame
+            node._latest_frame_ts = clock.now
+        node.control_tick()
+
+        clock.advance(0.04)
+        with node._camera_lock:
+            node._latest_frame = frame
+            node._latest_frame_ts = clock.now
+        node._result_slot.put_latest(
+            InferenceResult(
+                action_chunk=home_chunk,
+                obs_timestamp=clock.now,
+                latency_ms=6.0,
+                valid=True,
+            )
+        )
+        node.control_tick()
+
+        teleop.push("r")
+        clock.advance(0.04)
+        with node._camera_lock:
+            node._latest_frame = frame
+            node._latest_frame_ts = clock.now
+        node.control_tick()
+
+        clock.advance(0.04)
+        with node._camera_lock:
+            node._latest_frame = frame
+            node._latest_frame_ts = clock.now
+        node.control_tick()
+
+        clock.advance(1.50)  # Enter HOLD after settle when camera times out
+        node.control_tick()
+    finally:
+        node.destroy_node()
+
+    saved_path = node.video_path
+    assert saved_path is not None and saved_path.is_file()
+    assert saved_path.parent == tmp_path.resolve()
+    assert not (tmp_path / "_staging").exists()
+
+    sidecar = json.loads(saved_path.with_suffix(".json").read_text(encoding="utf-8"))
+    assert sidecar["frames_written"] >= 5
+    assert sidecar["home_triggers"] == 1
+    assert sidecar["hold_transitions"] >= 1
+    assert sidecar["shutdown_graceful"] is True
+
+    cap = cv2.VideoCapture(str(saved_path))
+    try:
+        assert cap.isOpened()
+        ok, decoded = cap.read()
+        assert ok is True and decoded is not None
+        assert decoded.shape == (cfg.camera.height, cfg.camera.width, 3)
+    finally:
+        cap.release()
