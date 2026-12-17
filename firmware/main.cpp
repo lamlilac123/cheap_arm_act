@@ -5,7 +5,7 @@
  * Architecture & Safety Invariants:
  *  - Zero Arduino HAL calls (pure driver/ledc.h, driver/uart.h, driver/gpio.h, FreeRTOS).
  *  - Deterministic control & burst UART parser pinned to Core 1 (xTaskCreatePinnedToCore).
- *  - 14-bit 50 Hz LEDC hardware PWM initialized directly at HOME_ANGLES {90, 90, 90, 0}.
+ *  - 14-bit 50 Hz LEDC hardware PWM initialized directly at HOME_ANGLES {70, 40, 120, 5}.
  *  - 6-byte binary framing [0xAA, s0, s1, s2, s3, crc8] (poly=0x07, init=0x00) with
  *    sliding-window 0xAA resynchronization on checksum mismatch.
  *  - 500 ms hardware watchdog: freezes LEDC duty registers at last safe angle (never
@@ -36,8 +36,8 @@ namespace
     constexpr uint8_t CRC8_INIT = 0x00;
 
     constexpr uint8_t HOME_ANGLES[NUM_JOINTS] = {70, 40, 120, 5};
-    constexpr uint8_t JOINT_MIN[NUM_JOINTS] = {30, 40, 115, 5};
-    constexpr uint8_t JOINT_MAX[NUM_JOINTS] = {110, 100, 165, 20};
+    constexpr uint8_t JOINT_MIN[NUM_JOINTS] = {15, 40, 115, 5};
+    constexpr uint8_t JOINT_MAX[NUM_JOINTS] = {125, 100, 165, 20};
 
     // Peripheral & GPIO Pinout Map
     constexpr gpio_num_t SERVO_GPIOS[NUM_JOINTS] = {
