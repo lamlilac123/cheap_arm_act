@@ -1860,7 +1860,8 @@ class ACTExportWrapper(nn.Module):
     def __init__(self, policy: ACTPolicy) -> None:
         super().__init__()
         raw = getattr(policy, "_orig_mod", policy)
-        self.policy = copy.deepcopy(raw).cpu().to(dtype=torch.float32).eval()
+        raw_mod = raw if isinstance(raw, ACTPolicy) else policy
+        self.policy = copy.deepcopy(raw_mod).cpu().to(dtype=torch.float32).eval()
 
     def forward(self, images: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
         pred_actions, _, _ = self.policy(images, state, actions=None)
@@ -3155,6 +3156,7 @@ def main(argv: list[str] | None = None) -> int:
             jitter_frac=args.jitter_frac,
             cutout_prob=args.cutout_prob,
         ).to(device)
+        assert gpu_aug_module is not None
         viz_aug: GPURobotArmAugmenter | RobotArmAugmenter = gpu_aug_module
     else:
         cpu_aug_module = RobotArmAugmenter(
