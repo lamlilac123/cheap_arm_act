@@ -1,6 +1,27 @@
 # File: scripts/step4_train_act.py
 """Step 4: Physics-safe augmentation, --overfit-n gate, GPU AMP/EMA ACT training & ONNX export.
 
+Upgrades included in this version:
+1. Regularization:
+   - Transformer dropout raised from 0.1 -> 0.2 (full training; 0.0 for --overfit-n).
+   - Decoupled AdamW weight_decay raised from 1e-4 -> 1e-2 (full training; 0.0 for --overfit-n),
+     properly excluding 1D tensors, biases, norms, embeddings, cls tokens, and *_pos parameters.
+   - Added lightweight, temporally consistent, coordinate-safe RGB augmentations
+     (`color_sat` and `sensor_noise`) alongside existing shadow/lighting/blur+JPEG/mount_jitter.
+   - Optional `--state-noise-std` flag (default 0.0) for proprioceptive regularization.
+2. Best-Val Checkpointing:
+   - Tracks primary control accuracy metric (`val_mae` in deg by default; supports
+     `val_mae_step0`, `val_rmse`) with atomic writes to `best.pt`.
+   - Embeds pure-primitive metadata (`epoch`, `val_mae`, `val_loss`, `val_l1`, `val_mae_step0`,
+     `val_rmse`, `per_joint_mae`, `pred_jerk`, hyperparameters) inside `best.pt` while keeping
+     `torch.load(..., weights_only=True)` compatibility.
+   - Backward-compatible loader accepting either wrapped `best.pt` or legacy raw state_dict.
+3. Lightweight Headless Visualization (`runs/visuals/`):
+   - Uses Matplotlib `Agg` backend with atomic `.png` writes and `plt.close(fig)`.
+   - Periodically renders `learning_curves.png`, `val_trajectories_latest.png`, and
+     `val_trajectories_best.png` (fixed representative dynamic validation samples across epochs).
+   - Mirrors final plots to `--output-dir` via `shutil.copy2` for backward compatibility.
+
 lệnh train overfit(kaggle notebooks) để test trước khi thu đầy đủ:
 !python3 /kaggle/working/step4_train_act.py \
   --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset \
@@ -15,6 +36,8 @@ lệnh train đầy đủ cả dataset:
   --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset \
   --output-dir /kaggle/working/act_outputs \
   --onnx-out /kaggle/working/cheap_arm_act.onnx \
+  --visuals-dir /kaggle/working/runs/visuals \
+  --viz-every 10 \
   --cache-in-ram
 """
 
@@ -29,6 +52,7 @@ import math
 import os
 from pathlib import Path
 import random
+import shutil
 import sys
 import time
 from typing import Any
@@ -77,6 +101,8 @@ IMAGENET_MEAN: np.ndarray = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD: np.ndarray = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 MIN_DEV_SHM_MB: float = 256.0
 MAX_RAM_CACHE_FRACTION: float = 0.65
+DEFAULT_DROPOUT_FULL: float = 0.2
+DEFAULT_WEIGHT_DECAY_FULL: float = 1e-2
 
 
 def seed_everything(seed: int) -> None:
@@ -94,6 +120,42 @@ def _worker_init_fn(worker_id: int) -> None:
     worker_seed = torch.initial_seed() % (2**32)
     random.seed(worker_seed + worker_id)
     np.random.seed(worker_seed + worker_id)
+
+
+def _atomic_torch_save(payload: Any, target_path: Path) -> None:
+    """Write a PyTorch checkpoint atomically via temp file + os.replace."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.with_name(f".{target_path.name}.tmp")
+    torch.save(payload, tmp_path)
+    os.replace(tmp_path, target_path)
+
+
+def _atomic_savefig(fig: plt.Figure, out_png: Path, dpi: int = 115) -> None:
+    """Save a Matplotlib figure atomically as PNG and always close it."""
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_png.with_name(f".{out_png.name}.tmp")
+    try:
+        fig.savefig(tmp_path, format="png", dpi=dpi, bbox_inches="tight")
+        os.replace(tmp_path, out_png)
+    finally:
+        plt.close(fig)
+
+
+def extract_model_state_dict(ckpt: dict[str, Any]) -> dict[str, torch.Tensor]:
+    """Accept either a metadata-wrapped best.pt checkpoint or a legacy raw state_dict."""
+    if (
+        isinstance(ckpt, dict)
+        and "model_state_dict" in ckpt
+        and isinstance(ckpt["model_state_dict"], dict)
+    ):
+        return ckpt["model_state_dict"]
+    if (
+        isinstance(ckpt, dict)
+        and "ema_state_dict" in ckpt
+        and isinstance(ckpt["ema_state_dict"], dict)
+    ):
+        return ckpt["ema_state_dict"]
+    return ckpt
 
 
 def check_dev_shm_mb() -> float | None:
@@ -287,12 +349,16 @@ class RobotArmAugmenter:
 
     Strictly forbids horizontal flips or large rotations that invert 4-DOF joint kinematics.
     Supports `only="<step_name>"` for isolated pre-training visual sanity grids.
+    Every random parameter (and fixed noise map) is sampled once per observation window so
+    all frames inside `n_obs_steps` stay temporally coherent without flickering.
     """
 
     STEP_NAMES: tuple[str, ...] = (
         "soft_shadow",
         "lighting_wb",
+        "color_sat",
         "blur_jpeg",
+        "sensor_noise",
         "mount_jitter",
     )
 
@@ -325,8 +391,12 @@ class RobotArmAugmenter:
         apply_lighting = bool(
             only == "lighting_wb" or (only is None and rng.random() < 0.80)
         )
+        apply_sat = bool(only == "color_sat" or (only is None and rng.random() < 0.60))
         apply_blur_jpeg = bool(
             only == "blur_jpeg" or (only is None and rng.random() < 0.70)
+        )
+        apply_noise = bool(
+            only == "sensor_noise" or (only is None and rng.random() < 0.45)
         )
         apply_jitter = bool(
             only == "mount_jitter" or (only is None and rng.random() < 0.75)
@@ -380,7 +450,12 @@ class RobotArmAugmenter:
             ).astype(np.uint8)
             lighting_lut = np.ascontiguousarray(lut.reshape(256, 1, 3))
 
-        # 3. Mild lens defocus + Wi-Fi MJPEG stream compression artifacts
+        # 3. Mild color saturation shift (zero geometric/coordinate distortion)
+        sat_factor = 1.0
+        if apply_sat:
+            sat_factor = float(rng.uniform(0.82, 1.18))
+
+        # 4. Mild lens defocus + Wi-Fi MJPEG stream compression artifacts
         do_blur = False
         blur_sigma = 0.0
         jpeg_quality = 95
@@ -389,7 +464,16 @@ class RobotArmAugmenter:
             blur_sigma = float(rng.uniform(0.35, 1.05))
             jpeg_quality = int(rng.integers(50, 88))
 
-        # 4. Small camera mount jitter (<= 3% translation/scale, <= 1.5 deg roll)
+        # 5. Light CMOS sensor Gaussian noise (shared noise map across n_obs_steps)
+        noise_sigma = 0.0
+        noise_map: np.ndarray | None = None
+        if apply_noise:
+            noise_sigma = float(rng.uniform(1.5, 5.0))
+            noise_map = np.rint(rng.normal(0.0, noise_sigma, size=(h, w, 3))).astype(
+                np.int16
+            )
+
+        # 6. Small camera mount jitter (<= 3% translation/scale, <= 1.5 deg roll)
         affine_mat: np.ndarray | None = None
         if apply_jitter:
             tx = float(rng.uniform(-0.03 * w, 0.03 * w))
@@ -410,10 +494,15 @@ class RobotArmAugmenter:
             "gamma": gamma,
             "wb_gains": wb_gains,
             "lighting_lut": lighting_lut,
+            "apply_sat": apply_sat,
+            "sat_factor": sat_factor,
             "apply_blur_jpeg": apply_blur_jpeg,
             "do_blur": do_blur,
             "blur_sigma": blur_sigma,
             "jpeg_quality": jpeg_quality,
+            "apply_noise": apply_noise,
+            "noise_sigma": noise_sigma,
+            "noise_map": noise_map,
             "apply_jitter": apply_jitter,
             "affine_mat": affine_mat,
         }
@@ -439,6 +528,12 @@ class RobotArmAugmenter:
         if params["apply_lighting"] and params["lighting_lut"] is not None:
             out_u8 = cv2.LUT(out_u8, params["lighting_lut"])
 
+        if params["apply_sat"]:
+            sat = float(params["sat_factor"])
+            gray = cv2.cvtColor(out_u8, cv2.COLOR_RGB2GRAY)
+            gray_rgb = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+            out_u8 = cv2.addWeighted(out_u8, sat, gray_rgb, 1.0 - sat, 0.0)
+
         if params["apply_blur_jpeg"]:
             if params["do_blur"]:
                 out_u8 = cv2.GaussianBlur(
@@ -457,6 +552,18 @@ class RobotArmAugmenter:
                 dec = cv2.imdecode(enc, cv2.IMREAD_COLOR)
                 if dec is not None:
                     out_u8 = cv2.cvtColor(dec, cv2.COLOR_BGR2RGB)
+
+        if params["apply_noise"] and params["noise_map"] is not None:
+            noise_map: np.ndarray = params["noise_map"]
+            if noise_map.shape[:2] != out_u8.shape[:2]:
+                noise_map = cv2.resize(
+                    noise_map,
+                    (out_u8.shape[1], out_u8.shape[0]),
+                    interpolation=cv2.INTER_LINEAR,
+                )
+            out_u8 = np.clip(out_u8.astype(np.int16) + noise_map, 0, 255).astype(
+                np.uint8
+            )
 
         if params["apply_jitter"] and params["affine_mat"] is not None:
             h, w = out_u8.shape[:2]
@@ -635,6 +742,7 @@ class LeRobotACTDataset(Dataset):
         augmenter: RobotArmAugmenter | None = None,
         cache_in_ram: bool = False,
         return_uint8_hwc: bool = False,
+        state_noise_std: float = 0.0,
     ) -> None:
         self.dataset_dir = dataset_dir
         self.episode_indices = sorted(int(e) for e in episode_indices)
@@ -644,6 +752,7 @@ class LeRobotACTDataset(Dataset):
         self.img_width = int(img_width)
         self.augmenter = augmenter
         self.return_uint8_hwc = bool(return_uint8_hwc)
+        self.state_noise_std = max(0.0, float(state_noise_std))
         self._rng_pid: int = -1
         self._rng: np.random.Generator | None = None
 
@@ -737,8 +846,9 @@ class LeRobotACTDataset(Dataset):
             [self.video_store.get_frame(ep_idx, f_i) for f_i in obs_indices],
             axis=0,
         )
+        rng = self._get_worker_rng()
         if self.augmenter is not None:
-            rgb_stack = self.augmenter.apply(rgb_stack, rng=self._get_worker_rng())
+            rgb_stack = self.augmenter.apply(rgb_stack, rng=rng)
 
         if self.return_uint8_hwc:
             img_tensor = torch.from_numpy(rgb_stack)
@@ -751,6 +861,13 @@ class LeRobotACTDataset(Dataset):
             img_tensor = torch.from_numpy(imgs_chw)
 
         state_win = (states[obs_indices] - self.state_mean) / self.state_std
+        if self.state_noise_std > 0.0:
+            # Temporally coherent small proprioceptive jitter on input state only (never on action target)
+            state_jitter = rng.normal(
+                0.0, self.state_noise_std, size=(1, state_win.shape[-1])
+            ).astype(np.float32)
+            state_win = state_win + state_jitter
+
         action_win = (actions[act_indices] - self.action_mean) / self.action_std
 
         return {
@@ -777,19 +894,16 @@ def save_aug_sanity_grid(
     rng = np.random.default_rng(seed)
     n_samples = min(3, len(dataset))
     sample_indices = np.linspace(0, len(dataset) - 1, num=n_samples, dtype=int).tolist()
-    col_titles = [
-        "Original",
-        "Isolated: soft_shadow",
-        "Isolated: lighting_wb",
-        "Isolated: blur_jpeg",
-        "Isolated: mount_jitter",
-        "Full Pipeline",
-    ]
+    col_titles = (
+        ["Original"]
+        + [f"Isolated: {step}" for step in augmenter.STEP_NAMES]
+        + ["Full Pipeline"]
+    )
 
     fig, axes = plt.subplots(
         n_samples,
         len(col_titles),
-        figsize=(3.4 * len(col_titles), 3.0 * n_samples),
+        figsize=(3.2 * len(col_titles), 2.9 * n_samples),
         squeeze=False,
     )
 
@@ -811,9 +925,7 @@ def save_aug_sanity_grid(
             ax.axis("off")
 
     fig.tight_layout()
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_png, dpi=130, bbox_inches="tight")
-    plt.close(fig)
+    _atomic_savefig(fig, out_png, dpi=120)
 
 
 def build_2d_sincos_pos_embed(
@@ -851,7 +963,7 @@ class PreNormTransformerEncoderLayer(nn.Module):
         d_model: int = 256,
         nhead: int = 8,
         dim_feedforward: int = 1024,
-        dropout: float = 0.1,
+        dropout: float = DEFAULT_DROPOUT_FULL,
     ) -> None:
         super().__init__()
         self.norm1 = nn.LayerNorm(d_model)
@@ -888,7 +1000,7 @@ class PreNormTransformerDecoderLayer(nn.Module):
         d_model: int = 256,
         nhead: int = 8,
         dim_feedforward: int = 1024,
-        dropout: float = 0.1,
+        dropout: float = DEFAULT_DROPOUT_FULL,
     ) -> None:
         super().__init__()
         self.norm1 = nn.LayerNorm(d_model)
@@ -946,7 +1058,7 @@ class ACTPolicy(nn.Module):
         num_decoder_layers: int = 4,
         dim_feedforward: int = 1024,
         latent_dim: int = 32,
-        dropout: float = 0.1,
+        dropout: float = DEFAULT_DROPOUT_FULL,
         pretrained_backbone: bool = True,
     ) -> None:
         super().__init__()
@@ -957,6 +1069,7 @@ class ACTPolicy(nn.Module):
         self.img_width = int(img_width)
         self.d_model = int(d_model)
         self.latent_dim = int(latent_dim)
+        self.dropout = float(dropout)
 
         weights = MobileNet_V3_Small_Weights.DEFAULT if pretrained_backbone else None
         try:
@@ -1006,7 +1119,7 @@ class ACTPolicy(nn.Module):
                     d_model=self.d_model,
                     nhead=nhead,
                     dim_feedforward=dim_feedforward,
-                    dropout=dropout,
+                    dropout=self.dropout,
                 )
                 for _ in range(2)
             ]
@@ -1025,7 +1138,7 @@ class ACTPolicy(nn.Module):
                     d_model=self.d_model,
                     nhead=nhead,
                     dim_feedforward=dim_feedforward,
-                    dropout=dropout,
+                    dropout=self.dropout,
                 )
                 for _ in range(num_encoder_layers)
             ]
@@ -1042,7 +1155,7 @@ class ACTPolicy(nn.Module):
                     d_model=self.d_model,
                     nhead=nhead,
                     dim_feedforward=dim_feedforward,
-                    dropout=dropout,
+                    dropout=self.dropout,
                 )
                 for _ in range(num_decoder_layers)
             ]
@@ -1205,7 +1318,7 @@ def build_optimizer(
     lr: float,
     weight_decay: float,
 ) -> torch.optim.AdamW:
-    """Create AdamW with 0.2x backbone LR and zero weight decay on bias/norm/embed."""
+    """Create AdamW with 0.2x backbone LR and zero weight decay on bias/norm/embed/pos."""
     backbone_decay: list[torch.nn.Parameter] = []
     backbone_no_decay: list[torch.nn.Parameter] = []
     head_decay: list[torch.nn.Parameter] = []
@@ -1214,12 +1327,14 @@ def build_optimizer(
     for name, param in model.named_parameters():
         if not param.requires_grad:
             continue
+        name_l = name.lower()
         is_no_decay = (
             param.ndim < 2
-            or name.endswith(".bias")
-            or "norm" in name.lower()
-            or "embed" in name.lower()
-            or "cls_token" in name.lower()
+            or name_l.endswith(".bias")
+            or "norm" in name_l
+            or "embed" in name_l
+            or "cls_token" in name_l
+            or name_l.endswith("_pos")
         )
         is_backbone = name.startswith("backbone.")
         if is_backbone and is_no_decay:
@@ -1232,10 +1347,30 @@ def build_optimizer(
             head_decay.append(param)
 
     param_groups: list[dict[str, Any]] = [
-        {"params": backbone_decay, "lr": lr * 0.2, "weight_decay": weight_decay},
-        {"params": backbone_no_decay, "lr": lr * 0.2, "weight_decay": 0.0},
-        {"params": head_decay, "lr": lr, "weight_decay": weight_decay},
-        {"params": head_no_decay, "lr": lr, "weight_decay": 0.0},
+        {
+            "params": backbone_decay,
+            "lr": lr * 0.2,
+            "lr_scale": 0.2,
+            "weight_decay": weight_decay,
+        },
+        {
+            "params": backbone_no_decay,
+            "lr": lr * 0.2,
+            "lr_scale": 0.2,
+            "weight_decay": 0.0,
+        },
+        {
+            "params": head_decay,
+            "lr": lr,
+            "lr_scale": 1.0,
+            "weight_decay": weight_decay,
+        },
+        {
+            "params": head_no_decay,
+            "lr": lr,
+            "lr_scale": 1.0,
+            "weight_decay": 0.0,
+        },
     ]
     active_groups = [g for g in param_groups if len(g["params"]) > 0]
     all_cuda = bool(active_groups) and all(
@@ -1313,6 +1448,7 @@ def evaluate_global(
     all_preds: list[np.ndarray] = []
     all_targets: list[np.ndarray] = []
     total_val_loss = torch.zeros((), dtype=torch.float32, device=device)
+    total_val_l1 = torch.zeros((), dtype=torch.float32, device=device)
     total_samples = 0
 
     for batch in val_loader:
@@ -1337,10 +1473,13 @@ def evaluate_global(
             enabled=use_amp,
         ):
             pred, mu, logvar = model(imgs, state, actions=None)
-            loss, _, _, _ = compute_act_loss(pred, target, mu, logvar, kl_beta=0.0)
+            loss, l1_loss, _, _ = compute_act_loss(
+                pred, target, mu, logvar, kl_beta=0.0
+            )
 
         bsz = int(imgs.shape[0])
         total_val_loss += loss.detach() * bsz
+        total_val_l1 += l1_loss.detach() * bsz
         total_samples += bsz
 
         all_preds.append(pred.float().cpu().numpy())
@@ -1372,8 +1511,10 @@ def evaluate_global(
     else:
         pred_jerk = 0.0
 
+    denom = float(max(1, total_samples))
     return {
-        "val_loss": round(float(total_val_loss.item()) / max(1, total_samples), 6),
+        "val_loss": round(float(total_val_loss.item()) / denom, 6),
+        "val_l1": round(float(total_val_l1.item()) / denom, 6),
         "val_mae": round(val_mae, 4),
         "val_mae_step0": round(val_mae_step0, 4),
         "val_rmse": round(val_rmse, 4),
@@ -1384,44 +1525,143 @@ def evaluate_global(
     }
 
 
+def select_representative_val_samples(
+    targets_deg: np.ndarray,
+    num_samples: int = 2,
+) -> list[int]:
+    """Deterministically select non-trivial active validation chunks by motion range."""
+    n_val = int(targets_deg.shape[0])
+    if n_val == 0:
+        return []
+    k = min(max(1, int(num_samples)), n_val)
+    if k == n_val:
+        return list(range(n_val))
+
+    # Rank samples by summed per-joint temporal std so plots skip idle home-pose frames
+    motion = np.sum(np.std(targets_deg, axis=1), axis=1)
+    order = np.argsort(motion)
+    if k == 1:
+        quantiles = [0.75]
+    elif k == 2:
+        quantiles = [0.50, 0.85]
+    else:
+        quantiles = np.linspace(0.35, 0.90, k).tolist()
+
+    chosen: list[int] = []
+    for q in quantiles:
+        idx = int(order[int(round(q * (n_val - 1)))])
+        if idx not in chosen:
+            chosen.append(idx)
+
+    # Fill any duplicate slot from remaining highest-motion samples
+    for candidate in reversed(order.tolist()):
+        if len(chosen) >= k:
+            break
+        if candidate not in chosen:
+            chosen.append(int(candidate))
+    return sorted(chosen)
+
+
 def save_training_curves(
     history: list[dict[str, Any]],
     joint_names: list[str],
     out_png: Path,
+    best_epoch: int | None = None,
+    best_metric_name: str = "val_mae",
+    dropout: float | None = None,
+    weight_decay: float | None = None,
 ) -> None:
-    """Render training_curves.png tracking loss, global ValMAE/ValRMSE, PerJointMAE & PredJerk."""
+    """Render learning_curves.png tracking Train/Val Loss, Val MAE/RMSE, PerJointMAE & PredJerk."""
     if not history:
         return
 
     epochs = [int(h["epoch"]) for h in history]
     train_loss = [float(h["train_loss"]) for h in history]
+    train_l1 = [float(h.get("train_l1", h["train_loss"])) for h in history]
     val_loss = [float(h["val_loss"]) for h in history]
+    val_l1 = [float(h.get("val_l1", h["val_loss"])) for h in history]
     val_mae = [float(h["val_mae"]) for h in history]
     val_rmse = [float(h["val_rmse"]) for h in history]
     pred_jerk = [float(h["pred_jerk"]) for h in history]
 
-    fig, axes = plt.subplots(2, 2, figsize=(13, 9), squeeze=False)
+    fig, axes = plt.subplots(2, 2, figsize=(13, 8.8), squeeze=False)
 
     ax0 = axes[0, 0]
-    ax0.plot(epochs, train_loss, label="Train Total Loss", linewidth=1.8)
-    ax0.plot(epochs, val_loss, label="Val L1+Vel Loss", linewidth=1.8)
+    ax0.plot(
+        epochs, train_loss, label="Train Total Loss", linewidth=1.8, color="tab:blue"
+    )
+    ax0.plot(
+        epochs,
+        val_loss,
+        label="Val Loss (L1+0.25*Vel)",
+        linewidth=1.9,
+        color="tab:orange",
+    )
+    ax0.plot(
+        epochs,
+        train_l1,
+        label="Train L1 (norm)",
+        linewidth=1.2,
+        linestyle="--",
+        alpha=0.75,
+        color="tab:cyan",
+    )
+    ax0.plot(
+        epochs,
+        val_l1,
+        label="Val L1 (norm)",
+        linewidth=1.2,
+        linestyle=":",
+        alpha=0.85,
+        color="tab:red",
+    )
+    if best_epoch is not None and best_epoch in epochs:
+        ax0.axvline(
+            best_epoch, color="tab:green", linestyle="--", alpha=0.5, linewidth=1.2
+        )
     ax0.set_title("Training & Validation Loss")
     ax0.set_xlabel("Epoch")
     ax0.set_ylabel("Loss")
     ax0.grid(True, alpha=0.3)
-    ax0.legend()
+    ax0.legend(fontsize=8)
 
     ax1 = axes[0, 1]
-    ax1.plot(epochs, val_mae, label="Global ValMAE (deg)", linewidth=1.8)
     ax1.plot(
-        epochs, val_rmse, label="Global ValRMSE (deg)", linewidth=1.8, linestyle="--"
+        epochs, val_mae, label="Global ValMAE (deg)", linewidth=2.0, color="tab:blue"
     )
-    ax1.axhline(1.5, color="tab:red", linestyle=":", label="1.5 deg Gate")
-    ax1.set_title("Global Validation Accuracy (Degrees)")
+    ax1.plot(
+        epochs,
+        val_rmse,
+        label="Global ValRMSE (deg)",
+        linewidth=1.6,
+        linestyle="--",
+        color="tab:gray",
+    )
+    ax1.axhline(
+        1.5, color="tab:red", linestyle=":", linewidth=1.4, label="1.5 deg Gate"
+    )
+    if best_epoch is not None and best_epoch in epochs:
+        b_idx = epochs.index(best_epoch)
+        ax1.axvline(
+            best_epoch,
+            color="tab:green",
+            linestyle="--",
+            alpha=0.55,
+            linewidth=1.2,
+            label=f"Best Ep {best_epoch}",
+        )
+        ax1.scatter(
+            [best_epoch],
+            [val_mae[b_idx]],
+            color="tab:green",
+            s=65,
+            zorder=5,
+        )
+    ax1.set_title("Global Validation Control Accuracy (Degrees)")
     ax1.set_xlabel("Epoch")
     ax1.set_ylabel("Degrees")
     ax1.grid(True, alpha=0.3)
-    ax1.legend()
+    ax1.legend(fontsize=8)
 
     ax2 = axes[1, 0]
     for j_name in joint_names:
@@ -1431,7 +1671,7 @@ def save_training_curves(
     ax2.set_xlabel("Epoch")
     ax2.set_ylabel("MAE (deg)")
     ax2.grid(True, alpha=0.3)
-    ax2.legend()
+    ax2.legend(fontsize=8)
 
     ax3 = axes[1, 1]
     ax3.plot(
@@ -1445,12 +1685,20 @@ def save_training_curves(
     ax3.set_xlabel("Epoch")
     ax3.set_ylabel("Mean |d^3 a / dt^3|")
     ax3.grid(True, alpha=0.3)
-    ax3.legend()
+    ax3.legend(fontsize=8)
 
-    fig.tight_layout()
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_png, dpi=130, bbox_inches="tight")
-    plt.close(fig)
+    latest = history[-1]
+    title_parts = [f"ACT Learning Curves | Epoch {latest['epoch']}"]
+    title_parts.append(f"ValMAE={latest['val_mae']:.3f}°")
+    if best_epoch is not None:
+        title_parts.append(f"BestEp={best_epoch} ({best_metric_name})")
+    if dropout is not None:
+        title_parts.append(f"dropout={dropout:g}")
+    if weight_decay is not None:
+        title_parts.append(f"wd={weight_decay:g}")
+    fig.suptitle(" | ".join(title_parts), fontsize=11, fontweight="bold")
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
+    _atomic_savefig(fig, out_png, dpi=115)
 
 
 def save_val_trajectories(
@@ -1458,53 +1706,83 @@ def save_val_trajectories(
     targets_deg: np.ndarray,
     joint_names: list[str],
     out_png: Path,
+    sample_ids: list[int] | None = None,
+    epoch: int | None = None,
+    val_mae: float | None = None,
+    tag: str = "",
 ) -> None:
-    """Render val_trajectories.png comparing predicted vs ground-truth chunks."""
+    """Render predicted vs ground-truth action chunk curves per joint across t..t+chunk_size."""
     n_val = int(preds_deg.shape[0])
     if n_val == 0:
         return
 
-    sample_ids = sorted(list({0, n_val // 2, n_val - 1}))[:3]
-    num_rows = len(sample_ids)
+    if sample_ids is None:
+        chosen_ids = select_representative_val_samples(targets_deg, num_samples=2)
+    else:
+        chosen_ids = [int(i) for i in sample_ids if 0 <= int(i) < n_val]
+        if not chosen_ids:
+            chosen_ids = select_representative_val_samples(targets_deg, num_samples=2)
+
+    num_rows = len(chosen_ids)
     num_joints = len(joint_names)
-    horizon = np.arange(preds_deg.shape[1])
+    chunk_size = int(preds_deg.shape[1])
+    horizon = np.arange(chunk_size)
 
     fig, axes = plt.subplots(
         num_rows,
         num_joints,
-        figsize=(3.8 * num_joints, 3.0 * num_rows),
+        figsize=(3.8 * num_joints, 3.1 * num_rows),
         squeeze=False,
     )
 
-    for r_idx, s_idx in enumerate(sample_ids):
+    for r_idx, s_idx in enumerate(chosen_ids):
         for j_idx, j_name in enumerate(joint_names):
             ax = axes[r_idx, j_idx]
+            gt_curve = targets_deg[s_idx, :, j_idx]
+            pred_curve = preds_deg[s_idx, :, j_idx]
+            cell_mae = float(np.mean(np.abs(pred_curve - gt_curve)))
+
             ax.plot(
                 horizon,
-                targets_deg[s_idx, :, j_idx],
+                gt_curve,
                 label="Ground Truth",
                 linewidth=2.0,
+                marker="o",
+                markersize=2.5,
                 color="tab:blue",
             )
             ax.plot(
                 horizon,
-                preds_deg[s_idx, :, j_idx],
-                label="EMA Pred (z=0)",
+                pred_curve,
+                label="Predicted Chunk (EMA, z=0)",
                 linewidth=1.8,
                 linestyle="--",
+                marker="x",
+                markersize=3.2,
                 color="tab:orange",
             )
-            ax.set_title(f"Val Sample {s_idx} | {j_name}", fontsize=9)
-            ax.set_xlabel("Chunk Step")
+            ax.set_title(
+                f"Val #{s_idx} | {j_name} (MAE={cell_mae:.2f}°)",
+                fontsize=9,
+                fontweight="bold",
+            )
+            ax.set_xlabel("Step Offset k (t + k)")
             ax.set_ylabel("Angle (deg)")
             ax.grid(True, alpha=0.3)
             if r_idx == 0 and j_idx == 0:
-                ax.legend(fontsize=8)
+                ax.legend(fontsize=7.5, loc="best")
 
-    fig.tight_layout()
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_png, dpi=130, bbox_inches="tight")
-    plt.close(fig)
+    title_parts = ["Action Chunk Trajectory"]
+    if tag:
+        title_parts[0] += f" [{tag}]"
+    if epoch is not None:
+        title_parts.append(f"Epoch {epoch}")
+    if val_mae is not None:
+        title_parts.append(f"Global ValMAE={val_mae:.3f}°")
+    title_parts.append(f"Horizon={chunk_size} steps (t..t+{chunk_size - 1})")
+    fig.suptitle(" | ".join(title_parts), fontsize=11, fontweight="bold")
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
+    _atomic_savefig(fig, out_png, dpi=115)
 
 
 def export_and_verify_onnx(
@@ -1702,6 +1980,49 @@ def _recompute_stats_for_episodes(
     }
 
 
+def _save_best_checkpoint(
+    path: Path,
+    epoch_1idx: int,
+    ema_model: nn.Module,
+    val_res: dict[str, Any],
+    best_metric_name: str,
+    best_metric_value: float,
+    joint_names: list[str],
+    chunk_size: int,
+    n_obs_steps: int,
+    dataset_fingerprint: str,
+    dropout: float,
+    weight_decay: float,
+) -> None:
+    """Save best.pt atomically with EMA state_dict + pure-primitive metadata (weights_only=True safe)."""
+    clean_best_sd = {
+        k: v.detach().cpu().contiguous() for k, v in ema_model.state_dict().items()
+    }
+    payload: dict[str, Any] = {
+        "epoch": int(epoch_1idx),
+        "best_metric_name": str(best_metric_name),
+        "best_metric_value": float(best_metric_value),
+        "val_mae": float(val_res["val_mae"]),
+        "val_loss": float(val_res["val_loss"]),
+        "val_l1": float(val_res["val_l1"]),
+        "val_mae_step0": float(val_res["val_mae_step0"]),
+        "val_rmse": float(val_res["val_rmse"]),
+        "per_joint_mae": {
+            str(k): float(v) for k, v in val_res["per_joint_mae"].items()
+        },
+        "pred_jerk": float(val_res["pred_jerk"]),
+        "weights_source": "ema",
+        "joint_names": [str(n) for n in joint_names],
+        "chunk_size": int(chunk_size),
+        "n_obs_steps": int(n_obs_steps),
+        "dataset_fingerprint": str(dataset_fingerprint),
+        "dropout": float(dropout),
+        "weight_decay": float(weight_decay),
+        "model_state_dict": clean_best_sd,
+    }
+    _atomic_torch_save(payload, path)
+
+
 def _save_last_checkpoint(
     path: Path,
     epoch: int,
@@ -1710,12 +2031,15 @@ def _save_last_checkpoint(
     optimizer: torch.optim.Optimizer,
     scaler: torch.amp.GradScaler,
     best_val_mae: float,
+    best_metric_name: str,
+    best_metric_value: float,
+    best_epoch: int | None,
     stats: dict[str, Any],
     dataset_fingerprint: str,
     args: argparse.Namespace,
 ) -> None:
-    """Persist full resumable training state to last.pt."""
-    torch.save(
+    """Persist full resumable training state atomically to last.pt."""
+    _atomic_torch_save(
         {
             "epoch": epoch,
             "model_state_dict": model.state_dict(),
@@ -1724,12 +2048,36 @@ def _save_last_checkpoint(
             "optimizer_state_dict": optimizer.state_dict(),
             "scaler_state_dict": scaler.state_dict(),
             "best_val_mae": best_val_mae,
+            "best_metric_name": best_metric_name,
+            "best_metric_value": best_metric_value,
+            "best_epoch": best_epoch,
             "stats": stats,
             "dataset_fingerprint": dataset_fingerprint,
             "args": vars(args),
         },
         path,
     )
+
+
+def _load_metrics_history(
+    metrics_jsonl_path: Path,
+    max_epoch: int,
+) -> list[dict[str, Any]]:
+    """Reload prior epoch records from metrics.jsonl when resuming so curves stay continuous."""
+    records: list[dict[str, Any]] = []
+    if not metrics_jsonl_path.is_file():
+        return records
+    for line in metrics_jsonl_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+            if int(rec.get("epoch", 0)) <= max_epoch:
+                records.append(rec)
+        except (ValueError, TypeError):
+            continue
+    return records
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -1753,7 +2101,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--output-dir",
         type=str,
         default="act_outputs",
-        help="Directory for checkpoints, logs, and sanity plots (default: act_outputs)",
+        help="Directory for checkpoints, logs, and mirrored final plots (default: act_outputs)",
+    )
+    parser.add_argument(
+        "--visuals-dir",
+        type=str,
+        default="runs/visuals",
+        help="Directory for live PNG learning curves and trajectory plots (default: runs/visuals)",
     )
     parser.add_argument(
         "--onnx-out",
@@ -1786,10 +2140,50 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Base learning rate for Transformer/head; backbone uses 0.2x (default: 3e-4)",
     )
     parser.add_argument(
+        "--dropout",
+        type=float,
+        default=None,
+        help=f"Transformer dropout (default: 0.0 for --overfit-n, {DEFAULT_DROPOUT_FULL} for full train)",
+    )
+    parser.add_argument(
         "--weight-decay",
         type=float,
-        default=1e-4,
-        help="Decoupled AdamW weight decay on 2D+ weight matrices (default: 1e-4)",
+        default=None,
+        help=(
+            "Decoupled AdamW weight decay on 2D+ weight matrices "
+            f"(default: 0.0 for --overfit-n, {DEFAULT_WEIGHT_DECAY_FULL} for full train)"
+        ),
+    )
+    parser.add_argument(
+        "--state-noise-std",
+        type=float,
+        default=0.0,
+        help="Optional Gaussian noise std on normalized input observation.state during full train (default: 0.0)",
+    )
+    parser.add_argument(
+        "--best-metric",
+        type=str,
+        default="val_mae",
+        choices=("val_mae", "val_mae_step0", "val_rmse"),
+        help="Validation control metric used to select best.pt (default: val_mae)",
+    )
+    parser.add_argument(
+        "--viz-every",
+        type=int,
+        default=10,
+        help="Save updated learning curves and latest trajectory PNGs every N epochs (default: 10)",
+    )
+    parser.add_argument(
+        "--viz-samples",
+        type=int,
+        default=2,
+        help="Number of representative validation trajectories plotted in chunk comparison (default: 2)",
+    )
+    parser.add_argument(
+        "--viz-min-gap",
+        type=int,
+        default=3,
+        help="Minimum epoch gap between intermediate best.pt PNG re-renders to avoid early-epoch overhead (default: 3)",
     )
     parser.add_argument(
         "--num-workers",
@@ -1836,7 +2230,9 @@ def main(argv: list[str] | None = None) -> int:
     dataset_dir: Path = settings["dataset_dir"]
     onnx_out: Path = settings["onnx_out"]
     output_dir = Path(args.output_dir).expanduser()
+    visuals_dir = Path(args.visuals_dir).expanduser()
     output_dir.mkdir(parents=True, exist_ok=True)
+    visuals_dir.mkdir(parents=True, exist_ok=True)
 
     meta_dir = dataset_dir / "meta"
     for req_file in ("info.json", "splits.json", "stats.json", "manifest.json"):
@@ -1869,6 +2265,21 @@ def main(argv: list[str] | None = None) -> int:
         if args.batch_size is not None
         else (16 if is_overfit else 32)
     )
+    effective_dropout = (
+        float(args.dropout)
+        if args.dropout is not None
+        else (0.0 if is_overfit else DEFAULT_DROPOUT_FULL)
+    )
+    effective_weight_decay = (
+        float(args.weight_decay)
+        if args.weight_decay is not None
+        else (0.0 if is_overfit else DEFAULT_WEIGHT_DECAY_FULL)
+    )
+    effective_state_noise = 0.0 if is_overfit else max(0.0, float(args.state_noise_std))
+    best_metric_name = str(args.best_metric)
+    viz_every = max(1, int(args.viz_every))
+    viz_samples = max(1, int(args.viz_samples))
+    viz_min_gap = max(1, int(args.viz_min_gap))
 
     train_episodes: list[int] = [int(e) for e in splits.get("train", [])]
     val_episodes: list[int] = [int(e) for e in splits.get("val", [])]
@@ -1890,7 +2301,8 @@ def main(argv: list[str] | None = None) -> int:
             stats = _recompute_stats_for_episodes(dataset_dir, selected_eps)
         print(
             f"[OVERFIT-N GATE MODE] K={len(selected_eps)} episodes={selected_eps} | "
-            f"Augmentation=OFF | Target ValMAE < 1.5 deg"
+            f"Augmentation=OFF | dropout={effective_dropout:g} | "
+            f"weight_decay={effective_weight_decay:g} | Target ValMAE < 1.5 deg"
         )
     else:
         if not train_episodes or not val_episodes:
@@ -1979,6 +2391,7 @@ def main(argv: list[str] | None = None) -> int:
         augmenter=train_augmenter,
         cache_in_ram=use_ram_cache,
         return_uint8_hwc=use_gpu_norm,
+        state_noise_std=effective_state_noise,
     )
     val_dataset = LeRobotACTDataset(
         dataset_dir=dataset_dir,
@@ -1991,17 +2404,27 @@ def main(argv: list[str] | None = None) -> int:
         augmenter=None,
         cache_in_ram=use_ram_cache,
         return_uint8_hwc=use_gpu_norm,
+        state_noise_std=0.0,
     )
 
     # Mandatory pre-Epoch 1 visual augmentation sanity check
     aug_grid_path = output_dir / "aug_sanity_grid.png"
+    vis_aug_grid_path = visuals_dir / "aug_sanity_grid.png"
     save_aug_sanity_grid(
         dataset=train_dataset,
         augmenter=augmenter,
         out_png=aug_grid_path,
         seed=args.seed,
     )
-    print(f"[PRE-TRAIN AUDIT] Saved augmentation sanity grid -> {aug_grid_path}")
+    if (
+        aug_grid_path.is_file()
+        and aug_grid_path.resolve() != vis_aug_grid_path.resolve()
+    ):
+        shutil.copy2(aug_grid_path, vis_aug_grid_path)
+    print(
+        f"[PRE-TRAIN AUDIT] Saved augmentation sanity grid -> {aug_grid_path} "
+        f"(mirrored to {vis_aug_grid_path})"
+    )
 
     # Guarantee BatchNorm2d never receives a 1-sample batch
     eff_batch_size = min(batch_size, max(2, len(train_dataset)))
@@ -2088,7 +2511,7 @@ def main(argv: list[str] | None = None) -> int:
         num_decoder_layers=4,
         dim_feedforward=1024,
         latent_dim=32,
-        dropout=0.0 if is_overfit else 0.1,
+        dropout=effective_dropout,
         pretrained_backbone=True,
     ).to(device)
 
@@ -2097,12 +2520,15 @@ def main(argv: list[str] | None = None) -> int:
         model.visual_proj.to(memory_format=torch.channels_last)
 
     ema = ModelEMA(model, decay=0.999)
-    optimizer = build_optimizer(model, lr=args.lr, weight_decay=args.weight_decay)
+    optimizer = build_optimizer(model, lr=args.lr, weight_decay=effective_weight_decay)
     scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
 
     start_epoch = 0
     best_val_mae = float("inf")
+    best_metric_value = float("inf")
+    best_epoch: int | None = None
     history: list[dict[str, Any]] = []
+    metrics_jsonl_path = output_dir / "metrics.jsonl"
 
     if args.resume:
         resume_path = Path(args.resume).expanduser()
@@ -2116,7 +2542,21 @@ def main(argv: list[str] | None = None) -> int:
                 scaler.load_state_dict(ckpt["scaler_state_dict"])
             start_epoch = int(ckpt.get("epoch", -1)) + 1
             best_val_mae = float(ckpt.get("best_val_mae", float("inf")))
-            print(f"[RESUME] Resumed from {resume_path} at epoch {start_epoch}")
+            saved_metric_name = ckpt.get("best_metric_name")
+            if saved_metric_name == best_metric_name:
+                best_metric_value = float(ckpt.get("best_metric_value", best_val_mae))
+            else:
+                best_metric_value = (
+                    best_val_mae if best_metric_name == "val_mae" else float("inf")
+                )
+            raw_best_ep = ckpt.get("best_epoch")
+            best_epoch = int(raw_best_ep) if raw_best_ep is not None else None
+            history = _load_metrics_history(metrics_jsonl_path, max_epoch=start_epoch)
+            print(
+                f"[RESUME] Resumed from {resume_path} at epoch {start_epoch + 1} | "
+                f"best_{best_metric_name}={best_metric_value:.4f} (ep={best_epoch}) | "
+                f"reloaded {len(history)} history records"
+            )
 
     steps_per_epoch = max(1, len(train_loader))
     total_steps = epochs * steps_per_epoch
@@ -2128,17 +2568,25 @@ def main(argv: list[str] | None = None) -> int:
     action_mean = np.asarray(stats["action_mean"], dtype=np.float32)
     action_std = np.maximum(np.asarray(stats["action_std"], dtype=np.float32), 1e-6)
 
-    metrics_jsonl_path = output_dir / "metrics.jsonl"
     if start_epoch == 0 and metrics_jsonl_path.exists():
         metrics_jsonl_path.unlink()
 
     best_pt_path = output_dir / "best.pt"
     last_pt_path = output_dir / "last.pt"
+    curves_png_path = visuals_dir / "learning_curves.png"
+    traj_latest_png_path = visuals_dir / "val_trajectories_latest.png"
+    traj_best_png_path = visuals_dir / "val_trajectories_best.png"
+
     latest_val_metrics: dict[str, Any] = {}
+    fixed_traj_sample_ids: list[int] | None = None
+    last_best_viz_epoch: int = -(10**9)
 
     print(
         f"\n=== Starting ACT Training ({epochs} epochs | train_samples={len(train_dataset)} "
-        f"| val_samples={len(val_dataset)} | batch={eff_batch_size} | save_every={save_every}) ==="
+        f"| val_samples={len(val_dataset)} | batch={eff_batch_size} "
+        f"| dropout={effective_dropout:g} | wd={effective_weight_decay:g} "
+        f"| state_noise={effective_state_noise:g} | best_metric={best_metric_name} "
+        f"| visuals={visuals_dir} (every {viz_every} ep) | save_every={save_every}) ==="
     )
 
     global_step = start_epoch * steps_per_epoch
@@ -2162,11 +2610,9 @@ def main(argv: list[str] | None = None) -> int:
                     total_steps=total_steps,
                     warmup_steps=warmup_steps,
                 )
-                optimizer.param_groups[0]["lr"] = curr_lr * 0.2
-                if len(optimizer.param_groups) > 1:
-                    optimizer.param_groups[1]["lr"] = curr_lr * 0.2
-                for pg in optimizer.param_groups[2:]:
-                    pg["lr"] = curr_lr
+                for pg_idx, pg in enumerate(optimizer.param_groups):
+                    scale = float(pg.get("lr_scale", 0.2 if pg_idx < 2 else 1.0))
+                    pg["lr"] = curr_lr * scale
 
                 imgs = _prepare_images_on_device(
                     batch["observation.images.main"].to(device, non_blocking=True),
@@ -2227,15 +2673,34 @@ def main(argv: list[str] | None = None) -> int:
                 img_bias_t=img_bias_t,
             )
             latest_val_metrics = val_res
+            if fixed_traj_sample_ids is None:
+                fixed_traj_sample_ids = select_representative_val_samples(
+                    val_res["targets_deg"], num_samples=viz_samples
+                )
+
             val_mae = float(val_res["val_mae"])
-            is_best = val_mae < best_val_mae
-            if is_best:
+            curr_metric = float(val_res[best_metric_name])
+            prev_best_metric = best_metric_value
+            is_best = curr_metric < best_metric_value
+            if val_mae < best_val_mae:
                 best_val_mae = val_mae
-                clean_best_sd = {
-                    k: v.detach().cpu().contiguous()
-                    for k, v in ema.ema_model.state_dict().items()
-                }
-                torch.save(clean_best_sd, best_pt_path)
+            if is_best:
+                best_metric_value = curr_metric
+                best_epoch = epoch + 1
+                _save_best_checkpoint(
+                    path=best_pt_path,
+                    epoch_1idx=best_epoch,
+                    ema_model=ema.ema_model,
+                    val_res=val_res,
+                    best_metric_name=best_metric_name,
+                    best_metric_value=best_metric_value,
+                    joint_names=joint_names,
+                    chunk_size=chunk_size,
+                    n_obs_steps=n_obs_steps,
+                    dataset_fingerprint=dataset_fingerprint,
+                    dropout=effective_dropout,
+                    weight_decay=effective_weight_decay,
+                )
 
             denom = float(max(1, ep_samples))
             epoch_dt = time.perf_counter() - t0
@@ -2247,11 +2712,14 @@ def main(argv: list[str] | None = None) -> int:
                 "train_vel_l1": round(float(ep_vel_sum.item()) / denom, 6),
                 "train_kl": round(float(ep_kl_sum.item()) / denom, 6),
                 "val_loss": val_res["val_loss"],
+                "val_l1": val_res["val_l1"],
                 "val_mae": val_res["val_mae"],
                 "val_mae_step0": val_res["val_mae_step0"],
                 "val_rmse": val_res["val_rmse"],
                 "per_joint_mae": val_res["per_joint_mae"],
                 "pred_jerk": val_res["pred_jerk"],
+                "best_metric_name": best_metric_name,
+                "best_metric_value": round(best_metric_value, 4),
                 "best_val_mae": round(best_val_mae, 4),
                 "epoch_time_s": round(epoch_dt, 3),
             }
@@ -2273,9 +2741,27 @@ def main(argv: list[str] | None = None) -> int:
                     optimizer=optimizer,
                     scaler=scaler,
                     best_val_mae=best_val_mae,
+                    best_metric_name=best_metric_name,
+                    best_metric_value=best_metric_value,
+                    best_epoch=best_epoch,
                     stats=stats,
                     dataset_fingerprint=dataset_fingerprint,
                     args=args,
+                )
+
+            if is_best:
+                delta_str = (
+                    f"{prev_best_metric:.4f} -> {curr_metric:.4f} deg "
+                    f"(improved {prev_best_metric - curr_metric:.4f} deg)"
+                    if math.isfinite(prev_best_metric)
+                    else f"init -> {curr_metric:.4f} deg"
+                )
+                print(
+                    f"  [NEW BEST] Epoch {epoch + 1:03d}/{epochs:03d} | "
+                    f"{best_metric_name}: {delta_str} | "
+                    f"ValMAE={val_res['val_mae']:.4f} deg (step0={val_res['val_mae_step0']:.4f}) | "
+                    f"ValLoss={val_res['val_loss']:.5f} (L1={val_res['val_l1']:.5f}) | "
+                    f"Saved -> {best_pt_path}"
                 )
 
             if (epoch + 1) % 10 == 0 or epoch == 0 or (epoch + 1) == epochs or is_best:
@@ -2283,20 +2769,86 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     f"Epoch {epoch + 1:03d}/{epochs:03d} ({epoch_dt:.2f}s) | "
                     f"TrainLoss={record['train_loss']:.4f} (L1={record['train_l1']:.4f}) | "
+                    f"ValLoss={record['val_loss']:.4f} | "
                     f"ValMAE={record['val_mae']:.3f} deg (step0={record['val_mae_step0']:.3f}) | "
                     f"ValRMSE={record['val_rmse']:.3f} deg | Jerk={record['pred_jerk']:.3f} | "
                     f"PerJoint={record['per_joint_mae']}{star}"
                 )
 
-        # Render training curves & validation trajectory comparison plots
+            # Lightweight live visualization (Agg backend -> runs/visuals/*.png)
+            is_periodic_viz = (
+                epoch == start_epoch
+                or (epoch + 1) % viz_every == 0
+                or (epoch + 1) == epochs
+            )
+            is_best_viz = is_best and (
+                (epoch - last_best_viz_epoch) >= viz_min_gap
+                or epoch == start_epoch
+                or (epoch + 1) == epochs
+            )
+            if is_periodic_viz or is_best_viz:
+                save_training_curves(
+                    history=history,
+                    joint_names=joint_names,
+                    out_png=curves_png_path,
+                    best_epoch=best_epoch,
+                    best_metric_name=best_metric_name,
+                    dropout=effective_dropout,
+                    weight_decay=effective_weight_decay,
+                )
+            if is_periodic_viz:
+                save_val_trajectories(
+                    preds_deg=val_res["preds_deg"],
+                    targets_deg=val_res["targets_deg"],
+                    joint_names=joint_names,
+                    out_png=traj_latest_png_path,
+                    sample_ids=fixed_traj_sample_ids,
+                    epoch=epoch + 1,
+                    val_mae=val_mae,
+                    tag="LATEST",
+                )
+            if is_best_viz:
+                save_val_trajectories(
+                    preds_deg=val_res["preds_deg"],
+                    targets_deg=val_res["targets_deg"],
+                    joint_names=joint_names,
+                    out_png=traj_best_png_path,
+                    sample_ids=fixed_traj_sample_ids,
+                    epoch=best_epoch,
+                    val_mae=val_mae,
+                    tag="BEST",
+                )
+                last_best_viz_epoch = epoch
+
+        # Final guaranteed refresh from true best.pt + mirror into output_dir
         save_training_curves(
             history=history,
             joint_names=joint_names,
-            out_png=output_dir / "training_curves.png",
+            out_png=curves_png_path,
+            best_epoch=best_epoch,
+            best_metric_name=best_metric_name,
+            dropout=effective_dropout,
+            weight_decay=effective_weight_decay,
         )
+        out_curves_mirror = output_dir / "training_curves.png"
+        if (
+            curves_png_path.is_file()
+            and curves_png_path.resolve() != out_curves_mirror.resolve()
+        ):
+            shutil.copy2(curves_png_path, out_curves_mirror)
+
+        best_eval_mae = best_val_mae
         if best_pt_path.is_file():
-            best_sd = torch.load(best_pt_path, map_location=device, weights_only=True)
-            ema.ema_model.load_state_dict(best_sd)
+            best_ckpt = torch.load(best_pt_path, map_location=device, weights_only=True)
+            ema.ema_model.load_state_dict(extract_model_state_dict(best_ckpt))
+            ckpt_ep = best_ckpt.get("epoch", best_epoch)
+            ckpt_mae = best_ckpt.get("val_mae", best_val_mae)
+            ckpt_loss = best_ckpt.get("val_loss", float("nan"))
+            print(
+                f"\n[BEST CHECKPOINT LOADED] {best_pt_path} | "
+                f"epoch={ckpt_ep} | val_mae={float(ckpt_mae):.4f} deg | "
+                f"val_loss={float(ckpt_loss):.5f}"
+            )
             best_eval = evaluate_global(
                 model=ema.ema_model,
                 val_loader=val_loader,
@@ -2309,19 +2861,35 @@ def main(argv: list[str] | None = None) -> int:
                 img_scale_t=img_scale_t,
                 img_bias_t=img_bias_t,
             )
+            best_eval_mae = float(best_eval["val_mae"])
             save_val_trajectories(
                 preds_deg=best_eval["preds_deg"],
                 targets_deg=best_eval["targets_deg"],
                 joint_names=joint_names,
-                out_png=output_dir / "val_trajectories.png",
+                out_png=traj_best_png_path,
+                sample_ids=fixed_traj_sample_ids,
+                epoch=int(ckpt_ep) if ckpt_ep is not None else best_epoch,
+                val_mae=best_eval_mae,
+                tag="BEST",
             )
         elif latest_val_metrics:
             save_val_trajectories(
                 preds_deg=latest_val_metrics["preds_deg"],
                 targets_deg=latest_val_metrics["targets_deg"],
                 joint_names=joint_names,
-                out_png=output_dir / "val_trajectories.png",
+                out_png=traj_best_png_path,
+                sample_ids=fixed_traj_sample_ids,
+                epoch=last_completed_epoch + 1,
+                val_mae=float(latest_val_metrics["val_mae"]),
+                tag="FINAL",
             )
+
+        out_traj_mirror = output_dir / "val_trajectories.png"
+        if (
+            traj_best_png_path.is_file()
+            and traj_best_png_path.resolve() != out_traj_mirror.resolve()
+        ):
+            shutil.copy2(traj_best_png_path, out_traj_mirror)
 
         # Export & verify self-contained CPU FP32 ONNX artifact
         export_and_verify_onnx(
@@ -2341,21 +2909,23 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         if is_overfit:
-            if best_val_mae < 1.5:
+            if best_eval_mae < 1.5:
                 print(
-                    f"\n[OVERFIT-N GATE PASSED] Best ValMAE = {best_val_mae:.4f} deg < 1.5 deg. "
+                    f"\n[OVERFIT-N GATE PASSED] Best ValMAE = {best_eval_mae:.4f} deg < 1.5 deg. "
                     f"Pipeline verified for full dataset collection!"
                 )
             else:
                 print(
-                    f"\n[OVERFIT-N GATE FAILED] Best ValMAE = {best_val_mae:.4f} deg >= 1.5 deg. "
-                    f"Inspect {output_dir / 'training_curves.png'} and dataset quality before scaling up."
+                    f"\n[OVERFIT-N GATE FAILED] Best ValMAE = {best_eval_mae:.4f} deg >= 1.5 deg. "
+                    f"Inspect {curves_png_path} and dataset quality before scaling up."
                 )
                 return 1
 
         print(
-            f"\n[DONE] Best ValMAE={best_val_mae:.4f} deg | "
-            f"Artifacts saved in {output_dir} & ONNX exported to {onnx_out}"
+            f"\n[DONE] Best {best_metric_name}={best_metric_value:.4f} deg "
+            f"(Best ValMAE={best_val_mae:.4f} deg @ epoch {best_epoch}) | "
+            f"Artifacts saved in {output_dir}, visuals in {visuals_dir}, "
+            f"ONNX exported to {onnx_out}"
         )
         return 0
     except KeyboardInterrupt:
@@ -2368,11 +2938,25 @@ def main(argv: list[str] | None = None) -> int:
                 optimizer=optimizer,
                 scaler=scaler,
                 best_val_mae=best_val_mae,
+                best_metric_name=best_metric_name,
+                best_metric_value=best_metric_value,
+                best_epoch=best_epoch,
                 stats=stats,
                 dataset_fingerprint=dataset_fingerprint,
                 args=args,
             )
             print(f"\n[INTERRUPTED] Saved resumable checkpoint -> {last_pt_path}")
+        if history:
+            save_training_curves(
+                history=history,
+                joint_names=joint_names,
+                out_png=curves_png_path,
+                best_epoch=best_epoch,
+                best_metric_name=best_metric_name,
+                dropout=effective_dropout,
+                weight_decay=effective_weight_decay,
+            )
+            print(f"[INTERRUPTED] Saved latest learning curves -> {curves_png_path}")
         return 130
     finally:
         train_dataset.video_store.close()
