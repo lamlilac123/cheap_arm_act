@@ -2562,7 +2562,7 @@ def main(argv: list[str] | None = None) -> int:
     total_steps = epochs * steps_per_epoch
     warmup_steps = max(10, int(0.05 * total_steps))
     kl_weight = 1.0 if is_overfit else 10.0
-    kl_warmup_epochs = 10 if is_overfit else max(1, min(25, epochs // 4))
+    kl_warmup_epochs = 10 if is_overfit else 3
     save_every = max(1, int(args.save_every))
 
     action_mean = np.asarray(stats["action_mean"], dtype=np.float32)
