@@ -89,32 +89,25 @@ def select_active_frame_indices(
     eps: float = 0.5,
     max_idle_run: int = 0,
 ) -> list[int]:
-    """Return ordered frame indices after start/end trim and optional internal idle-run capping.
-
-    - max_idle_run <= 0: keeps exact legacy trim_idle_boundaries() behavior (all internal frames kept).
-    - max_idle_run > 0 : caps consecutive stationary frames inside [start_idx, end_idx) to at most
-                         max_idle_run frames while preserving all moving frames intact.
-    """
     start_idx, end_idx = trim_idle_boundaries(states, actions, eps=eps)
     if end_idx <= start_idx:
         return []
     if max_idle_run <= 0 or (end_idx - start_idx) <= 1:
         return list(range(start_idx, end_idx))
 
-    delta_state = np.max(np.abs(np.diff(states[start_idx:end_idx], axis=0)), axis=1)
     delta_action = np.max(np.abs(np.diff(actions[start_idx:end_idx], axis=0)), axis=1)
-    is_moving = (delta_state >= eps) | (delta_action >= eps)
+    is_moving = delta_action >= eps
 
     kept: list[int] = [start_idx]
-    idle_run = 0
+    action_run = 1
     for offset in range(int(is_moving.shape[0])):
         frame_idx = start_idx + offset + 1
         if bool(is_moving[offset]):
-            idle_run = 0
+            action_run = 1
             kept.append(frame_idx)
         else:
-            idle_run += 1
-            if idle_run <= max_idle_run:
+            action_run += 1
+            if action_run <= max_idle_run:
                 kept.append(frame_idx)
     return kept
 
