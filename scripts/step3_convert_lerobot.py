@@ -39,6 +39,7 @@ from vla_arm_nodes.config_schema import (  # noqa: E402
 
 CHUNKS_SIZE: int = 1000
 VIDEO_KEY: str = "observation.images.main"
+TAKE_CATEGORIES: tuple[str, ...] = ("standard", "recover", "dagger")
 REQUIRED_META_FILES: tuple[str, ...] = (
     "info.json",
     "splits.json",
@@ -502,30 +503,42 @@ def convert_dataset(
     next_ep_idx = len(existing_episodes)
     global_frame_offset = sum(int(ep["length"]) for ep in existing_episodes)
 
-    take_dirs = sorted(
-        [
-            d
-            for d in raw_dir.iterdir()
-            if d.is_dir() and d.name != "_staging" and d.name.startswith("take_")
-        ],
-        key=lambda p: p.name,
+    take_dirs: list[Path] = []
+    for category in TAKE_CATEGORIES:
+        cat_dir = raw_dir / category
+        if cat_dir.is_dir():
+            take_dirs.extend(
+                d
+                for d in cat_dir.iterdir()
+                if d.is_dir() and d.name.startswith("take_")
+            )
+    take_dirs.extend(
+        d
+        for d in raw_dir.iterdir()
+        if d.is_dir() and d.name != "_staging" and d.name.startswith("take_")
     )
+    take_dirs.sort(key=lambda p: p.relative_to(raw_dir).as_posix())
+    random.Random(seed).shuffle(take_dirs)
 
     if not take_dirs and next_ep_idx == 0:
-        print(f"[ERROR] No take_* directories found in {raw_dir}")
+        print(
+            f"[ERROR] No take_* directories found in {raw_dir} "
+            f"(checked {', '.join(TAKE_CATEGORIES)} and root)"
+        )
         return 1
 
     new_converted = 0
     for take_dir in take_dirs:
-        if take_dir.name in processed_map:
+        take_key = take_dir.relative_to(raw_dir).as_posix()
+        if take_key in processed_map:
             continue
 
         ok, take_data, msg = _load_raw_take(
             take_dir, cfg, idle_eps=idle_eps, max_idle_run=max_idle_run
         )
         if not ok or take_data is None:
-            print(f"[SKIP] {take_dir.name}: {msg}")
-            skipped_map[take_dir.name] = msg
+            print(f"[SKIP] {take_key}: {msg}")
+            skipped_map[take_key] = msg
             continue
 
         mode = str(take_data["mode"])
@@ -547,19 +560,19 @@ def convert_dataset(
             "episode_index": next_ep_idx,
             "tasks": [mode],
             "length": n_frames,
-            "source_take": take_dir.name,
+            "source_take": take_key,
         }
         existing_episodes.append(ep_record)
-        processed_map[take_dir.name] = {
+        processed_map[take_key] = {
             "episode_index": next_ep_idx,
             "mode": mode,
             "length": n_frames,
             "raw_frames": take_data["raw_frames"],
         }
-        skipped_map.pop(take_dir.name, None)
+        skipped_map.pop(take_key, None)
 
         print(
-            f"[CONVERTED] {take_dir.name} -> episode_{next_ep_idx:06d} "
+            f"[CONVERTED] {take_key} -> episode_{next_ep_idx:06d} "
             f"(mode={mode!r}, frames={n_frames}/{take_data['raw_frames']})"
         )
         next_ep_idx += 1

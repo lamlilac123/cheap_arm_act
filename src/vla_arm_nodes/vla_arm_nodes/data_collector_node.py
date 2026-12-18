@@ -35,6 +35,7 @@ from vla_arm_nodes.ports import CameraPort, TeleopPort
 RECORD_TOGGLE_KEYS: frozenset[str] = frozenset({"\r", "\n", " "})
 RECORD_DEBOUNCE_S: float = 0.35
 WRITER_QUEUE_MAXSIZE: int = 512
+TAKE_CATEGORIES: tuple[str, ...] = ("standard", "recover", "dagger")
 
 
 @dataclass(slots=True)
@@ -441,6 +442,10 @@ class DataCollectorNode(Node):
             )
             return
 
+        print(
+            "\n[PROMPT] Save this take to dataset_raw? Type 'y' to save or 'n' to discard, then press Enter.",
+            flush=True,
+        )
         save_ans = (
             self._prompt_user("Save this take to dataset_raw? [y/N]: ").strip().lower()
         )
@@ -449,6 +454,42 @@ class DataCollectorNode(Node):
             print("[DISCARDED] Take deleted from _staging.", flush=True)
             return
 
+        print(
+            "\n[PROMPT] Choose target folder inside dataset_raw:\n"
+            "  1) standard (dataset_raw/standard)\n"
+            "  2) recover  (dataset_raw/recover)\n"
+            "  3) dagger   (dataset_raw/dagger)",
+            flush=True,
+        )
+        category_map = {
+            "": "standard",
+            "1": "standard",
+            "standard": "standard",
+            "2": "recover",
+            "recover": "recover",
+            "3": "dagger",
+            "dagger": "dagger",
+        }
+        while True:
+            raw_category = (
+                self._prompt_user(
+                    "Save into folder [1=standard, 2=recover, 3=dagger] [standard]: "
+                )
+                .strip()
+                .lower()
+            )
+            if raw_category in category_map:
+                category = category_map[raw_category]
+                break
+            print(
+                f"[WARN] Invalid folder {raw_category!r}. Enter 1, 2, 3, or standard/recover/dagger.",
+                flush=True,
+            )
+
+        print(
+            "\n[PROMPT] Enter task/mode label (press Enter for default: pick_place).",
+            flush=True,
+        )
         raw_mode = self._prompt_user(
             "Enter task/mode label (e.g. pick_place, reach, stack) [pick_place]: "
         )
@@ -458,6 +499,7 @@ class DataCollectorNode(Node):
             mode_label + "\n", encoding="utf-8"
         )
         take_meta = {
+            "category": category,
             "mode": mode_label,
             "fps": self.cfg.arm.fps,
             "actual_fps": round(actual_fps, 3),
@@ -476,11 +518,11 @@ class DataCollectorNode(Node):
             json.dumps(take_meta, indent=2) + "\n", encoding="utf-8"
         )
 
-        dest_dir = _next_take_directory(self.output_dir)
+        dest_dir = _next_take_directory(self.output_dir / category)
         shutil.move(str(writer.staging_dir), str(dest_dir))
         print(
             f"[COMMITTED] Promoted take atomically -> {dest_dir} "
-            f"(mode={mode_label!r}, frames={written})",
+            f"(category={category!r}, mode={mode_label!r}, frames={written})",
             flush=True,
         )
 
@@ -606,7 +648,7 @@ class DataCollectorNode(Node):
                             self._dropped_frames += 1
                             if tick_ts - self._last_skew_warn_ts >= 1.0:
                                 self.get_logger().warn(
-                                    f"Dropped stale frame-state pair (skew={skew_ms:.1f}ms > {max_stale_skew_s*1000:.1f}ms)"
+                                    f"Dropped stale frame-state pair (skew={skew_ms:.1f}ms > {max_stale_skew_s * 1000:.1f}ms)"
                                 )
                                 self._last_skew_warn_ts = tick_ts
                         else:

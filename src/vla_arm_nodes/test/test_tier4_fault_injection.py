@@ -214,24 +214,37 @@ def ros_runtime() -> Any:
 
 def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> None:
     """Running step3_convert_lerobot twice is idempotent with strictly train-only stats."""
+    import random  # noqa: PLC0415
+
     cfg = load_config(path=REPO_CONFIG_PATH)
     raw_dir = tmp_path / "dataset_raw"
     out_dir = tmp_path / "lerobot_dataset"
 
     active_frames = max(22, cfg.control.chunk_size + cfg.control.n_obs_steps + 8)
 
+    categories = ["standard", "standard", "recover", "recover", "dagger", "dagger"]
+    take_names = [
+        "take_000",
+        "take_001",
+        "take_000",
+        "take_001",
+        "take_000",
+        "take_001",
+    ]
     offsets = [10, 35, 60, 85, 110, 140]
     modes = ["pick_place", "stack", "pick_place", "stack", "pick_place", "stack"]
-    for idx, (offset, mode) in enumerate(zip(offsets, modes, strict=True)):
+    for category, take_name, offset, mode in zip(
+        categories, take_names, offsets, modes, strict=True
+    ):
         _write_synthetic_take(
-            raw_dir / f"take_{idx:03d}",
+            raw_dir / category / take_name,
             cfg=cfg,
             mode=mode,
             base_offset=offset,
             num_active_frames=active_frames,
         )
     _write_synthetic_take(
-        raw_dir / "take_006",
+        raw_dir / "standard" / "take_002",
         cfg=cfg,
         mode="pick_place",
         base_offset=20,
@@ -256,6 +269,29 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
     assert info_first["total_episodes"] == 6
     assert info_first["chunk_size"] == cfg.control.chunk_size
     assert info_first["n_obs_steps"] == cfg.control.n_obs_steps
+
+    expected_order = sorted(
+        [f"{cat}/{name}" for cat, name in zip(categories, take_names, strict=True)]
+        + ["standard/take_002"]
+    )
+    random.Random(42).shuffle(expected_order)
+    expected_valid_order = [k for k in expected_order if k != "standard/take_002"]
+
+    episodes_first = [
+        json.loads(line)
+        for line in (out_dir / "meta" / "episodes.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    ]
+    assert [ep["source_take"] for ep in episodes_first] == expected_valid_order
+    assert [ep["source_take"] for ep in episodes_first] != sorted(expected_valid_order)
+
+    processed_takes = json.loads(
+        (out_dir / "meta" / "processed_takes.json").read_text(encoding="utf-8")
+    )
+    assert set(processed_takes["processed"].keys()) == set(expected_valid_order)
+    assert "standard/take_002" in processed_takes["skipped"]
 
     rc2 = step3_convert_lerobot.convert_dataset(
         raw_dir=raw_dir,
@@ -489,6 +525,7 @@ def test_data_collector_staging_writer_and_camera_buffer(
 def test_data_collector_node_staged_commit_and_discard(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     ros_runtime: Any,
 ) -> None:
     """End-to-end offline DataCollectorNode test: record -> _staging -> commit take_000 & discard."""
@@ -510,7 +547,8 @@ def test_data_collector_node_staged_commit_and_discard(
         def __init__(self) -> None:
             self._tick = 0
             self.closed = False
-            self._prompts = iter(["y", "Stack_Blocks!", "n"])
+            self._prompts = iter(["y", "standard", "Stack_Blocks!", "n"])
+            self.seen_prompts: list[str] = []
 
         def poll_keys(self) -> str:
             self._tick += 1
@@ -534,7 +572,8 @@ def test_data_collector_node_staged_commit_and_discard(
         def resume(self) -> None:
             pass
 
-        def prompt_line(self, _prompt: str) -> str:
+        def prompt_line(self, prompt: str) -> str:
+            self.seen_prompts.append(prompt)
             return next(self._prompts, "n")
 
         def close(self) -> None:
@@ -546,7 +585,16 @@ def test_data_collector_node_staged_commit_and_discard(
         assert not stale_dir.exists()
         node.run_collection_loop()
 
-        committed_take = raw_dir / "take_000"
+        captured_out = capsys.readouterr().out
+        assert "[PROMPT] Save this take to dataset_raw?" in captured_out
+        assert "[PROMPT] Choose target folder inside dataset_raw:" in captured_out
+        assert any("y/N" in p for p in teleop.seen_prompts)
+        assert any(
+            "standard" in p and "recover" in p and "dagger" in p
+            for p in teleop.seen_prompts
+        )
+
+        committed_take = raw_dir / "standard" / "take_000"
         assert committed_take.is_dir()
         assert (committed_take / "mode.txt").read_text(encoding="utf-8").strip() == (
             "stack_blocks"
@@ -555,9 +603,11 @@ def test_data_collector_node_staged_commit_and_discard(
         take_meta = json.loads(
             (committed_take / "take_meta.json").read_text(encoding="utf-8")
         )
+        assert take_meta["category"] == "standard"
         assert take_meta["mode"] == "stack_blocks"
         assert take_meta["num_frames"] >= 1
-        assert not (raw_dir / "take_001").exists()
+        assert not (raw_dir / "standard" / "take_001").exists()
+        assert not (raw_dir / "take_000").exists()
         assert list((raw_dir / "_staging").iterdir()) == []
         assert teleop.closed is True
     finally:
@@ -1152,7 +1202,7 @@ def test_vla_inference_node_hotkey_r_ignores_stale_inflight_inference(
     finally:
         release_first.set()
         node.request_stop()
-        if infer_thread.is_alive():
+        if infer_thread is not None and infer_thread.is_alive():
             infer_thread.join(timeout=1.0)
         node.destroy_node()
 
