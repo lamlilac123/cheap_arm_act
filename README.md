@@ -272,25 +272,59 @@ In a Kaggle notebook (**GPU T4/P100**):
 !pip install onnxruntime onnxscript 
 ```
 
-**Sanity gate first** (3 episodes, augmentation off, target ValMAE < 1.5 deg)
+**Sanity gate first** (3 episodes; augmentation, dropout, weight decay, and early stopping are automatically turned off, target `ValMAE < 1.5 deg`)
 
 ```bash
 !python3 /kaggle/working/step4_train_act.py \
     --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset \
-    --output-dir  /kaggle/working/overfit_out \
-    --onnx-out    /kaggle/working/cheap_arm_act_overfit.onnx \
-    --overfit-n   3 \
-    --cache-in-ram
+    --output-dir /kaggle/working/overfit_out \
+    --onnx-out /kaggle/working/cheap_arm_act_overfit.onnx \
+    --visuals-dir /kaggle/working/overfit_out/visuals \
+    --overfit-n 3 \
+    --cache-in-ram \
+    --epochs 240 \
+    --batch-size 16 \
+    --lr 2e-4 \
+    --kl-weight 1.0 \
+    --kl-warmup-epochs 10 \
+    --eval-source both \
+    --val-every 5 \
+    --log-every 10 \
+    --viz-every 20 \
+    --save-every 20
 ```
 
 **Then the full training run**
 
 ```bash
 !python3 /kaggle/working/step4_train_act.py \
-    --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset \
-    --output-dir  /kaggle/working/act_outputs \
-    --onnx-out    /kaggle/working/cheap_arm_act.onnx \
-    --cache-in-ram
+  --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset \
+  --output-dir /kaggle/working/act_outputs \
+  --onnx-out /kaggle/working/cheap_arm_act.onnx \
+  --visuals-dir /kaggle/working/runs/visuals \
+  --cache-in-ram \
+  --batch-size 64 \
+  --lr 2e-4 \
+  --backbone-lr-scale 0.1 \
+  --freeze-backbone-epochs 3 \
+  --dropout 0.25 \
+  --weight-decay 0.05 \
+  --token-dropout 0.10 \
+  --drop-path 0.10 \
+  --state-noise-std 0.02 \
+  --cutout-prob 0.25 \
+  --kl-weight 10.0 \
+  --kl-warmup-epochs 5 \
+  --horizon-decay 0.05 \
+  --ema-decay 0.995 \
+  --eval-source both \
+  --patience 10 \
+  --min-epochs 12 \
+  --epochs 80 \
+  --val-every 1 \
+  --log-every 1 \
+  --viz-every 5 \
+  --save-every 5
 ```
 
 <details>
@@ -299,20 +333,30 @@ In a Kaggle notebook (**GPU T4/P100**):
 <br>
 
 | Flag | Default | Meaning |
-| :-- | :-- | :-- |
-| `--dataset-dir` | `lerobot_dataset` | LeRobot v2.1 dataset (needs `meta/info.json`, `splits.json`, `stats.json`, `manifest.json`) |
-| `--output-dir` | `act_outputs` | Checkpoints (`last.pt`), logs and sanity plots |
-| `--onnx-out` | `src/vla_arm_nodes/models/cheap_arm_act.onnx` | Path of the exported self-contained ONNX |
-| `--overfit-n K` | `0` (off) | Sanity gate: train/val on the first K episodes, augmentation off |
-| `--epochs` | `240` overfit / `120` full | Number of epochs |
-| `--batch-size` | `16` overfit / `32` full | Mini-batch size |
-| `--lr` | `3e-4` | Base learning rate (backbone uses 0.2x) |
-| `--weight-decay` | `1e-4` | AdamW weight decay on 2D+ weights |
-| `--num-workers` | auto | DataLoader workers (forced to 0 if `/dev/shm` < 256 MB) |
-| `--cache-in-ram` | off | Pre-decode frames into RAM if they fit in 65% of available memory |
-| `--seed` | `42` | Random seed |
-| `--resume PATH` | none | Resume from a `last.pt` checkpoint |
-| `--config PATH` | auto | Optional `robot_config.json` (not needed on Kaggle) |
+| :--- | :--- | :--- |
+| `--visuals-dir` | `runs/visuals` | Output folder for learning curves and trajectory plots |
+| `--cache-in-ram` | `False` | Preload all frames into a single contiguous `uint8` RAM buffer |
+| `--batch-size` | Auto (`16` overfit / `64` or `32` full) | Mini-batch size (auto-selected from VRAM in full mode) |
+| `--lr` | `2e-4` | Base learning rate for Transformer head |
+| `--backbone-lr-scale` | `0.1` | LR multiplier for MobileNetV3-Small backbone |
+| `--freeze-backbone-epochs` | `0` | Freeze entire backbone for the first N epochs (full mode only) |
+| `--dropout` | `0.0` (overfit) / `0.25` (full) | Transformer dropout probability |
+| `--weight-decay` | `0.0` (overfit) / `0.05` (full) | AdamW weight decay (excludes bias/norm/embed/pos) |
+| `--token-dropout` | `0.0` (overfit) / `0.10` (full) | Spatial visual token dropout during training |
+| `--drop-path` | `0.0` (overfit) / `0.10` (full) | Stochastic depth drop probability |
+| `--state-noise-std` | `0.0` (overfit) / `0.02` (full) | Gaussian noise added to normalized `observation.state` |
+| `--cutout-prob` | `0.25` | Probability of GPU micro-cutout augmentation |
+| `--kl-weight` | `1.0` (overfit) / `10.0` (full) | Target CVAE KL divergence weight |
+| `--kl-warmup-epochs` | `10` (overfit) / `5` (full) | Epochs to linearly warm up KL weight |
+| `--horizon-decay` | `0.0` | Exponential decay weighting for L1 loss across action chunk |
+| `--ema-decay` | `0.995` | Exponential moving average decay for shadow weights |
+| `--eval-source` | `both` | Which weights to evaluate: `both`, `ema`, or `raw` |
+| `--patience` | `0` (overfit) / `15` (full) | Early stopping patience in epochs (`0` disables) |
+| `--min-epochs` | `10` | Minimum epochs before early stopping can trigger |
+| `--val-every` | `1` | Run validation every N epochs |
+| `--log-every` | `5` | Print training log line every N epochs |
+| `--viz-every` | `10` | Save trajectory/curve plots every N epochs |
+| `--save-every` | `10` | Save resumable `last.pt` checkpoint every N epochs |[cite: 1]
 
 </details>
 
@@ -335,7 +379,7 @@ Almost everything lives in **one file**: `src/vla_arm_nodes/config/robot_config.
 | :-- | :-- | :-- |
 | Smartphone IP camera URL | `camera.source` | `make test-hw` |
 | Joint limits / home pose / step size / key map | `arm.joint_min`, `arm.joint_max`, `arm.home_pose`, `arm.max_step_per_tick`, `arm.key_map` (or run `make calib`) | `make test-hw` |
-| ACT action horizon | `control.chunk_size` (default `30`; e.g. `45` = 1.8 s at 25 Hz) | re-convert with `--overwrite`, **retrain**, `make test-policy` |
+| ACT action horizon | `control.chunk_size` (default `20`; e.g. `45` = 1.8 s at 25 Hz) | re-convert with `--overwrite`, **retrain**, `make test-policy` |
 | ONNX location / provider | `control.model_path`, `control.device` | `make test-policy` |
 | ROS topic / dataset folders | `control.ros_topic`, `control.dataset_raw_dir`, `control.lerobot_dataset_dir` | `make collect` |
 
