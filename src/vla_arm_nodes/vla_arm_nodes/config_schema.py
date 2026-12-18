@@ -271,6 +271,7 @@ class ControlConfig(BaseModel):
     ai_timeout_s: float = Field(default=AI_TIMEOUT_S, gt=0.0, le=10.0)
     n_obs_steps: int = Field(default=1, ge=1, le=8)
     chunk_size: int = Field(default=15, ge=1, le=100)
+    exec_chunk_steps: int | None = Field(default=None, ge=1, le=100)
     model_path: str = Field(
         default="src/vla_arm_nodes/models/cheap_arm_act.onnx", min_length=1
     )
@@ -278,6 +279,17 @@ class ControlConfig(BaseModel):
     lerobot_dataset_dir: str = Field(default="lerobot_dataset", min_length=1)
     device: str = Field(default="auto", min_length=1)
     intra_op_num_threads: int = Field(default=4, ge=1, le=64)
+
+    @model_validator(mode="after")
+    def _validate_exec_chunk_steps(self) -> ControlConfig:
+        if self.exec_chunk_steps is None:
+            object.__setattr__(self, "exec_chunk_steps", self.chunk_size)
+        elif self.exec_chunk_steps > self.chunk_size:
+            raise ValueError(
+                f"exec_chunk_steps ({self.exec_chunk_steps}) must be <= "
+                f"chunk_size ({self.chunk_size})"
+            )
+        return self
 
 
 class RobotConfig(BaseModel):
@@ -322,6 +334,7 @@ _FLAT_OVERRIDE_ROUTES: dict[str, tuple[str, str]] = {
     "ai_timeout_s": ("control", "ai_timeout_s"),
     "n_obs_steps": ("control", "n_obs_steps"),
     "chunk_size": ("control", "chunk_size"),
+    "exec_chunk_steps": ("control", "exec_chunk_steps"),
     "model_path": ("control", "model_path"),
     "dataset_raw_dir": ("control", "dataset_raw_dir"),
     "lerobot_dataset_dir": ("control", "lerobot_dataset_dir"),

@@ -931,6 +931,17 @@ class VLAInferenceNode(Node):
         self._grace_period_s: float = float(self._config.control.startup_grace_period_s)
         self._camera_timeout_s: float = float(self._config.control.camera_timeout_s)
         self._ai_timeout_s: float = float(self._config.control.ai_timeout_s)
+        cfg_chunk_size = int(self._config.control.chunk_size)
+        cfg_exec_steps = getattr(self._config.control, "exec_chunk_steps", None)
+        if cfg_exec_steps is None:
+            self._exec_chunk_steps: int = cfg_chunk_size
+        else:
+            exec_steps_val = int(cfg_exec_steps)
+            if exec_steps_val < 1 or exec_steps_val > cfg_chunk_size:
+                raise ValueError(
+                    f"control.exec_chunk_steps ({exec_steps_val}) must be in [1, chunk_size={cfg_chunk_size}]"
+                )
+            self._exec_chunk_steps = exec_steps_val
         self._home_settle_s: float = effective_home_settle_s
 
         self._controller = ArmController(self._config.arm)
@@ -1015,6 +1026,8 @@ class VLAInferenceNode(Node):
         self._hold_transitions: int = 0
         self._home_triggers: int = 0
         self._active_result: Optional[InferenceResult] = None
+        self._pending_result: Optional[InferenceResult] = None
+        self._chunk_exec_ticks: int = 0
         self._last_valid_ai_time: float = 0.0
         self._nan_fault_active: bool = False
         self._last_infer_error: str = ""
@@ -1057,7 +1070,8 @@ class VLAInferenceNode(Node):
             f"| cam_wdt={self._camera_timeout_s:.1f}s | ai_wdt={self._ai_timeout_s:.1f}s "
             f"| home_key={'r' if self._teleop is not None else 'OFF'} "
             f"(settle={self._home_settle_s:.1f}s) "
-            f"| video_rec={'ON' if effective_record_video else 'OFF'}"
+            f"| video_rec={'ON' if effective_record_video else 'OFF'} "
+            f"| exec_chunk_steps={self._exec_chunk_steps}/{cfg_chunk_size}"
         )
 
         if start_workers:
@@ -1184,6 +1198,8 @@ class VLAInferenceNode(Node):
             self._request_runner_reset = True
 
         self._active_result = None
+        self._pending_result = None
+        self._chunk_exec_ticks = 0
         self._nan_fault_active = False
         self._in_post_home_grace = False
         self._obs_slot.get_nowait()
@@ -1328,6 +1344,8 @@ class VLAInferenceNode(Node):
             if elapsed_settle >= self._home_settle_s:
                 with self._epoch_lock:
                     self._request_runner_reset = True
+                self._pending_result = None
+                self._chunk_exec_ticks = 0
                 self._nan_fault_active = False
                 if camera_ok and frame is not None:
                     self._in_post_home_grace = True
@@ -1359,9 +1377,14 @@ class VLAInferenceNode(Node):
                 and bool(latest_res.valid)
                 and bool(np.all(np.isfinite(latest_res.action_chunk)))
             ):
-                self._active_result = latest_res
                 self._last_valid_ai_time = current_now
                 self._nan_fault_active = False
+                if self._active_result is None:
+                    self._active_result = latest_res
+                    self._pending_result = None
+                    self._chunk_exec_ticks = 0
+                else:
+                    self._pending_result = latest_res
 
             # Submit latest observation pair (frame, state, obs_ts) to InferenceWorker
             if frame is not None and frame_ts > self._last_submitted_frame_ts:
@@ -1369,6 +1392,18 @@ class VLAInferenceNode(Node):
                 self._obs_slot.put_latest(
                     (frame, self._controller.get_state(), frame_ts)
                 )
+
+            # Swap to freshest pending chunk after executing _EXEC_CHUNK_STEPS ticks
+            if self._active_result is not None:
+                active_chunk_len = int(self._active_result.action_chunk.shape[0])
+                swap_limit = min(active_chunk_len, self._exec_chunk_steps)
+                if (
+                    self._chunk_exec_ticks >= swap_limit
+                    and self._pending_result is not None
+                ):
+                    self._active_result = self._pending_result
+                    self._pending_result = None
+                    self._chunk_exec_ticks = 0
 
             in_grace = (self._mode == "WARMUP_GRACE") and (
                 current_now < self._grace_deadline
@@ -1434,9 +1469,8 @@ class VLAInferenceNode(Node):
                 assert self._active_result is not None
                 self._in_post_home_grace = False
                 self._set_mode("ACTIVE", "Camera stream and ONNX policy healthy")
-                action_idx = self._active_result.select_action_index(
-                    current_now, self._period_s
-                )
+                action_idx = min(chunk_len - 1, self._chunk_exec_ticks)
+                self._chunk_exec_ticks += 1
                 target_deg = self._active_result.action_chunk[action_idx]
                 try:
                     cmd_angles = self._controller.step_to_target(target_deg)

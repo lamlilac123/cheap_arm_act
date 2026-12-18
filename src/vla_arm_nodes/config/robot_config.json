@@ -83,7 +83,7 @@
     "mcu_watchdog_timeout_ms": 500
   },
   "camera": {
-    "source": "http://192.168.3.104:8081",
+    "source": "http://192.168.3.102:8081",
     "width": 352,
     "height": 288,
     "fps": 25,
@@ -100,7 +100,8 @@
     "camera_timeout_s": 1.2,
     "ai_timeout_s": 1.0,
     "n_obs_steps": 1,
-    "chunk_size": 30,
+    "chunk_size": 20,
+    "exec_chunk_steps": 10,
     "model_path": "src/vla_arm_nodes/models/cheap_arm_act.onnx",
     "dataset_raw_dir": "dataset_raw",
     "lerobot_dataset_dir": "lerobot_dataset",
