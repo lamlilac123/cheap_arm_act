@@ -36,8 +36,8 @@ namespace
     constexpr uint8_t CRC8_INIT = 0x00;
 
     constexpr uint8_t HOME_ANGLES[NUM_JOINTS] = {70, 40, 120, 5};
-    constexpr uint8_t JOINT_MIN[NUM_JOINTS] = {15, 40, 115, 5};
-    constexpr uint8_t JOINT_MAX[NUM_JOINTS] = {125, 100, 165, 20};
+    constexpr uint8_t JOINT_MIN[NUM_JOINTS] = {0, 40, 115, 5};
+    constexpr uint8_t JOINT_MAX[NUM_JOINTS] = {140, 100, 165, 20};
 
     // Peripheral & GPIO Pinout Map
     constexpr gpio_num_t SERVO_GPIOS[NUM_JOINTS] = {
