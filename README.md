@@ -271,10 +271,12 @@ In a Kaggle notebook (**GPU T4/P100**):
 ```bash
 !pip install onnxruntime onnxscript 
 ```
+<br>
 
-**Sanity gate first** (3 episodes; augmentation, dropout, weight decay, and early stopping are automatically turned off, target `ValMAE < 1.5 deg`)
+**Sanity gate first** (3 episodes; augmentation, dropout, weight decay, early stopping are turned off, target `ValMAE < 1.5`)
 <details>
-<summary><b>👉 Bấm để xem lệnh Train đầy đủ (Click to expand)</b></summary>
+<summary><b>👉 Overfit-n training command (click to expand)<b></summary>
+    
 ```bash
 !python3 /kaggle/input/datasets/lamlilac111223/train/step4_train_act.py \
   --dataset-dir /kaggle/input/datasets/lamlilac111223/data/lerobot_dataset \
@@ -289,9 +291,13 @@ In a Kaggle notebook (**GPU T4/P100**):
   --save-every 20
 ```
 </details>
+
+<br>
+
 **Then the full training run**
 <details>
-<summary><b>👉 Bấm để xem lệnh Train đầy đủ (Click to expand)</b></summary>
+<summary><b>👉 Full dataset training command (click to expand)<b></summary>
+    
 ```bash
 !python3 /kaggle/input/datasets/lamlilac111223/train/step4_train_act.py \
   --dataset-dir /kaggle/input/datasets/lamlilac111223/data/lerobot_dataset \
@@ -315,11 +321,14 @@ In a Kaggle notebook (**GPU T4/P100**):
   --epochs 35 \
   --log-every 1 \
   --viz-every 5 \
-  --save-every 5```
+  --save-every 5
+  ```
+  
 </details>
+<br>
+
 <details>
 <summary><b>📋 All training flags</b> (click to expand)</summary>
-
 <br>
 
 | Flag | Default | Meaning |
@@ -349,6 +358,8 @@ In a Kaggle notebook (**GPU T4/P100**):
 | `--save-every` | `10` | Save resumable `last.pt` checkpoint every N epochs |
 
 </details>
+<br>
+<br>
 
 ### 🚢 Deploy
 
