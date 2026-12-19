@@ -278,17 +278,43 @@ In a Kaggle notebook (**GPU T4/P100**):
 <summary><b>👉 Overfit-n training command (click to expand)<b></summary>
     
 ```bash
-!python3 /kaggle/input/datasets/lamlilac111223/train/step4_train_act.py \
-  --dataset-dir /kaggle/input/datasets/lamlilac111223/data/lerobot_dataset \
-  --output-dir /kaggle/working/overfit_out \
-  --onnx-out /kaggle/working/cheap_arm_act_overfit.onnx \
-  --visuals-dir /kaggle/working/overfit_out/visuals \
-  --overfit-n 3 \
+!python3 //kaggle/input/step4_train_act.py \
+  --dataset-dir /kaggle/input/datasets/lerobot_dataset \
+  --output-dir /kaggle/working/act_outputs \
+  --onnx-out /kaggle/working/cheap_arm_act.onnx \
+  --visuals-dir /kaggle/working/runs/visuals \
   --cache-in-ram \
-  --val-every 5 \
-  --log-every 10 \
-  --viz-every 20 \
-  --save-every 20
+  --overfit-n 3 \
+  --epochs 55 \
+  --batch-size 64 \
+  --lr 2e-4 \
+  --backbone-lr-scale 0.1 \
+  --warmup-frac 0.05 \
+  --freeze-backbone-epochs 3 \
+  --train-stride 1 \
+  --dropout 0.20 \
+  --token-dropout 0.08 \
+  --drop-path 0.08 \
+  --weight-decay 0.03 \
+  --state-noise-std 0.03 \
+  --jitter-frac 0.01 \
+  --cutout-prob 0.20 \
+  --kl-weight 1.0 \
+  --kl-warmup-epochs 12 \
+  --kl-free-bits 0.02 \
+  --horizon-decay 0.05 \
+  --vel-weight 0.05 \
+  --near-k 11 \
+  --best-metric val_mae_near \
+  --ema-decay 0.995 \
+  --eval-source both \
+  --patience 15 \
+  --min-epochs 18 \
+  --val-every 1 \
+  --log-every 1 \
+  --viz-every 5 \
+  --save-every 5 \
+  --seed 42
 ```
 </details>
 
@@ -299,29 +325,42 @@ In a Kaggle notebook (**GPU T4/P100**):
 <summary><b>👉 Full dataset training command (click to expand)<b></summary>
     
 ```bash
-!python3 /kaggle/input/datasets/lamlilac111223/train/step4_train_act.py \
-  --dataset-dir /kaggle/input/datasets/lamlilac111223/data/lerobot_dataset \
+!python3 /kaggle/input/step4_train_act.py \
+  --dataset-dir /kaggle/input/datasets/lerobot_dataset \
   --output-dir /kaggle/working/act_outputs \
   --onnx-out /kaggle/working/cheap_arm_act.onnx \
-  --visuals-dir /kaggle/working/runs/visuals_tune \
+  --visuals-dir /kaggle/working/runs/visuals \
   --cache-in-ram \
+  --epochs 55 \
   --batch-size 64 \
-  --backbone-lr-scale 0.15 \
-  --freeze-backbone-epochs 2 \
-  --dropout 0.18 \
-  --state-noise-std 0.015 \
-  --cutout-prob 0.12 \
+  --lr 2e-4 \
+  --backbone-lr-scale 0.1 \
+  --warmup-frac 0.05 \
+  --freeze-backbone-epochs 3 \
+  --train-stride 1 \
+  --dropout 0.20 \
+  --token-dropout 0.08 \
+  --drop-path 0.08 \
+  --weight-decay 0.03 \
+  --state-noise-std 0.03 \
+  --jitter-frac 0.01 \
+  --cutout-prob 0.20 \
   --kl-weight 1.0 \
-  --kl-warmup-epochs 6 \
-  --kl-free-bits 0.05 \
-  --horizon-decay 0.12 \
-  --ema-decay 0.990 \
-  --patience 12 \
-  --min-epochs 15 \
-  --epochs 35 \
+  --kl-warmup-epochs 12 \
+  --kl-free-bits 0.02 \
+  --horizon-decay 0.05 \
+  --vel-weight 0.05 \
+  --near-k 11 \
+  --best-metric val_mae_near \
+  --ema-decay 0.995 \
+  --eval-source both \
+  --patience 15 \
+  --min-epochs 18 \
+  --val-every 1 \
   --log-every 1 \
   --viz-every 5 \
-  --save-every 5
+  --save-every 5 \
+  --seed 42
   ```
   
 </details>
@@ -331,31 +370,43 @@ In a Kaggle notebook (**GPU T4/P100**):
 <summary><b>📋 All training flags</b> (click to expand)</summary>
 <br>
 
-| Flag | Default | Meaning |
-| :--- | :--- | :--- |
-| `--visuals-dir` | `runs/visuals` | Output folder for learning curves and trajectory plots |
-| `--cache-in-ram` | `False` | Preload all frames into a single contiguous `uint8` RAM buffer |
-| `--batch-size` | Auto (`16` overfit / `64` or `32` full) | Mini-batch size (auto-selected from VRAM in full mode) |
-| `--lr` | `2e-4` | Base learning rate for Transformer head |
-| `--backbone-lr-scale` | `0.1` | LR multiplier for MobileNetV3-Small backbone |
-| `--freeze-backbone-epochs` | `0` | Freeze entire backbone for the first N epochs (full mode only) |
-| `--dropout` | `0.0` (overfit) / `0.25` (full) | Transformer dropout probability |
-| `--weight-decay` | `0.0` (overfit) / `0.05` (full) | AdamW weight decay (excludes bias/norm/embed/pos) |
-| `--token-dropout` | `0.0` (overfit) / `0.10` (full) | Spatial visual token dropout during training |
-| `--drop-path` | `0.0` (overfit) / `0.10` (full) | Stochastic depth drop probability |
-| `--state-noise-std` | `0.0` (overfit) / `0.02` (full) | Gaussian noise added to normalized `observation.state` |
-| `--cutout-prob` | `0.25` | Probability of GPU micro-cutout augmentation |
-| `--kl-weight` | `1.0` (overfit) / `10.0` (full) | Target CVAE KL divergence weight |
-| `--kl-warmup-epochs` | `10` (overfit) / `5` (full) | Epochs to linearly warm up KL weight |
-| `--horizon-decay` | `0.0` | Exponential decay weighting for L1 loss across action chunk |
-| `--ema-decay` | `0.995` | Exponential moving average decay for shadow weights |
-| `--eval-source` | `both` | Which weights to evaluate: `both`, `ema`, or `raw` |
-| `--patience` | `0` (overfit) / `15` (full) | Early stopping patience in epochs (`0` disables) |
-| `--min-epochs` | `10` | Minimum epochs before early stopping can trigger |
-| `--val-every` | `1` | Run validation every N epochs |
-| `--log-every` | `5` | Print training log line every N epochs |
-| `--viz-every` | `10` | Save trajectory/curve plots every N epochs |
-| `--save-every` | `10` | Save resumable `last.pt` checkpoint every N epochs |
+| Flag | Default | Current Run | Meaning |
+| :--- | :--- | :--- | :--- |
+| `--dataset-dir` | Required | `.../trim4-full/lerobot_dataset` | Path to converted LeRobot dataset directory |
+| `--output-dir` | Required | `/kaggle/working/act_outputs_trim4_34k` | Output folder for checkpoints, stats, and logs |
+| `--onnx-out` | Required | `/kaggle/working/cheap_arm_act_trim4_34k.onnx` | Output path for exported ONNX model |
+| `--visuals-dir` | `runs/visuals` | `/kaggle/working/runs/visuals_trim4_34k` | Output folder for learning curves and trajectory plots 
+| `--cache-in-ram` | `False` | `True` | Preload all frames into a single contiguous `uint8` RAM buffer |
+| `--epochs` | Required | `55` | Total number of training epochs |
+| `--batch-size` | Auto (`16` overfit / `64` or `32` full) | `64` | Mini-batch size (auto-selected from VRAM in full mode) |
+| `--lr` | `2e-4` | `2e-4` | Base learning rate for Transformer head |
+| `--backbone-lr-scale` | `0.1` | `0.1` | LR multiplier for MobileNetV3-Small backbone |
+| `--warmup-frac` | `0.05` | `0.05` | Fraction of total steps used for LR warmup |
+| `--freeze-backbone-epochs` | `0` | `3` | Freeze entire backbone for the first N epochs (full mode only) |
+| `--train-stride` | `1` | `1` | Frame sampling stride for training windows |
+| `--dropout` | `0.0` (overfit) / `0.25` (full) | `0.20` | Transformer dropout probability |
+| `--token-dropout` | `0.0` (overfit) / `0.10` (full) | `0.08` | Spatial visual token dropout during training |
+| `--drop-path` | `0.0` (overfit) / `0.10` (full) | `0.08` | Stochastic depth drop probability |
+| `--weight-decay` | `0.0` (overfit) / `0.05` (full) | `0.03` | AdamW weight decay (excludes bias/norm/embed/pos) |
+| `--state-noise-std` | `0.0` (overfit) / `0.02` (full) | `0.03` | Gaussian noise added to normalized `observation.state` |
+| `--jitter-frac` | `0.01` | `0.01` | Color/visual jitter augmentation fraction |
+| `--cutout-prob` | `0.25` | `0.20` | Probability of GPU micro-cutout augmentation |
+| `--kl-weight` | `1.0` (overfit) / `10.0` (full) | `1.0` | Target CVAE KL divergence weight |
+| `--kl-warmup-epochs` | `10` (overfit) / `5` (full) | `12` | Epochs to linearly warm up KL weight |
+| `--kl-free-bits` | `0.02` | `0.02` | Minimum KL divergence per latent dimension (free bits) |
+| `--horizon-decay` | `0.0` | `0.05` | Exponential decay weighting for L1 loss across action chunk |
+| `--vel-weight` | `0.05` | `0.05` | Velocity L1 smoothness loss weight |
+| `--near-k` | `10` | `11` | Number of leading chunk steps used to compute `val_mae_near` |
+| `--best-metric` | `val_mae_near` | `val_mae_near` | Metric used to select `best.pt` |
+| `--ema-decay` | `0.995` | `0.995` | Exponential moving average decay for shadow weights |
+| `--eval-source` | `both` | `both` | Which weights to evaluate: `both`, `ema`, or `raw` |
+| `--patience` | `0` (overfit) / `15` (full) | `15` | Early stopping patience in epochs (`0` disables) |
+| `--min-epochs` | `10` | `18` | Minimum epochs before early stopping can trigger |
+| `--val-every` | `1` | `1` | Run validation every N epochs |
+| `--log-every` | `5` | `1` | Print training log line every N epochs |
+| `--viz-every` | `10` | `5` | Save trajectory/curve plots every N epochs |
+| `--save-every` | `10` | `5` | Save resumable `last.pt` checkpoint every N epochs |
+| `--seed` | `42` | `42` | Random seed for reproducibility |
 
 </details>
 <br>
