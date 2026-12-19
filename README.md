@@ -236,7 +236,20 @@ make calib
 ```bash
 # Record >= 12-15 bottle-cap pick-and-place episodes @ 25 Hz into dataset_raw/
 make collect
+```
+<br>
 
+Using auto-recommended values before convert (max_idle_run, exec_chunk_steps, chunk_size)
+
+```bash
+(cd scripts/ && python step3_0_analyze_raw_data.py)
+```
+After that, open Makefile to change (max-idle-run) value at (make convert-trim) line following to the recommendation
+Then, open (src/vla_arm_nodes/config/robot_config.json) to change chunk_size following to the recommendation
+<br>
+<br>
+After adjusting max-idle-run and chunk_size values, we need to convert dataset_raw into lerobot_dataset 
+```bash
 # Convert to LeRobot v2.1 (Parquet + MP4 + train-only stats) and verify, remove same frames (max 3 same frame)
 make convert-trim
 ```
@@ -414,7 +427,15 @@ In a Kaggle notebook (**GPU T4/P100**):
 
 ### 🚢 Deploy
 
-After training, download `cheap_arm_act.onnx` from Kaggle, place it at `src/vla_arm_nodes/models/cheap_arm_act.onnx`, then verify and launch:
+After training, download `cheap_arm_act.onnx` from Kaggle, place it at `src/vla_arm_nodes/models/cheap_arm_act.onnx`
+
+Then clean & build to make sure that .onnx file is available
+```bash
+make clean && make build
+```
+
+<br>
+Finally, verify and deploy your model (making sure that your hardwares are attached)
 
 ```bash
 # Gates 3 & 5: verify ONNX metadata and p95 <= 100 ms, then launch the 25 Hz control loop
