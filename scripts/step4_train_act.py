@@ -1,5 +1,17 @@
-# File: scripts/step4_train_act.py
-"""Step 4: Fast GPU-augmented, anti-overfit ACT training & self-contained ONNX export.
+# File: scripts/step4_train_act_v2.py
+"""Step 4 (v2): Fast GPU-augmented, anti-overfit ACT training & self-contained ONNX export.
+
+v2 upgrades (100% state_dict & ONNX contract compatible with v1 / legacy):
+- Safe, fail-fast --resume (auto-detects last.pt 0-idx vs best.pt 1-idx, syncs best.pt
+  & deduplicated metrics.jsonl, persists global_step/batch_size/horizon_decay/near_k,
+  adds --extra-epochs, --reset-optimizer, --reset-lr, --warmup-frac, --reset-patience,
+  re-applies weight_decay & lr_scale after optimizer.load_state_dict).
+- Removes 7 per-batch .any() CUDA sync stalls in GPURobotArmAugmenter.forward,
+  drops redundant contiguous() copy before channels_last, and defers torch.isfinite
+  host syncs under FP16 GradScaler while guarding accumulators with torch.where.
+- Honest metrics: adds compute_act_loss_detailed (unweighted train_l1 for true gap +
+  unclamped train_kl_raw), adds val_mae_near (--near-k, default 5) to evaluate_global
+  and --best-metric, and writes epoch_time_s into metrics.jsonl BEFORE flushing.
 
 Drop-in replacement for the existing Step 4 pipeline (100% compatible with
 robot_config.json, LeRobot v2.1 meta/info.json, old best.pt/last.pt state_dict keys,
@@ -503,8 +515,8 @@ class GPURobotArmAugmenter(nn.Module):
             )
 
         # 1. Soft directional / double-edge arm shadow (temporally consistent).
-        m_sh = step_mask(0.70, "soft_shadow")
-        if m_sh.any():
+        if only is None or only == "soft_shadow":
+            m_sh = step_mask(0.70, "soft_shadow")
             sx = self._shadow_xx
             sy = self._shadow_yy
             angle = self._rand_u((bsz, 1, 1), 0.0, 2.0 * math.pi, device, generator)
@@ -533,8 +545,8 @@ class GPURobotArmAugmenter(nn.Module):
             out = out * sh_full.unsqueeze(1)
 
         # 2. Lighting + Gamma + White Balance (fused FP32 ops).
-        m_lt = step_mask(0.80, "lighting_wb")
-        if m_lt.any():
+        if only is None or only == "lighting_wb":
+            m_lt = step_mask(0.80, "lighting_wb")
             brightness = self._rand_u((bsz, 1, 1, 1, 1), -0.10, 0.10, device, generator)
             contrast = self._rand_u((bsz, 1, 1, 1, 1), 0.80, 1.20, device, generator)
             gamma = self._rand_u((bsz, 1, 1, 1, 1), 0.78, 1.28, device, generator)
@@ -548,8 +560,8 @@ class GPURobotArmAugmenter(nn.Module):
             out = torch.where(m_lt.view(bsz, 1, 1, 1, 1), lit, out)
 
         # 3. Color saturation jitter (ITU-R BT.601 luminance weights).
-        m_sat = step_mask(0.65, "color_sat")
-        if m_sat.any():
+        if only is None or only == "color_sat":
+            m_sat = step_mask(0.65, "color_sat")
             sat = self._rand_u((bsz, 1, 1, 1, 1), 0.75, 1.25, device, generator)
             gray = (
                 out[:, :, 0:1] * 0.299 + out[:, :, 1:2] * 0.587 + out[:, :, 2:3] * 0.114
@@ -558,8 +570,8 @@ class GPURobotArmAugmenter(nn.Module):
             out = torch.where(m_sat.view(bsz, 1, 1, 1, 1), sat_out, out)
 
         # 4. Defocus blur + low-res/quantization compression artifact sim (replaces slow CPU JPEG).
-        m_bj = step_mask(0.60, "blur_jpeg")
-        if m_bj.any():
+        if only is None or only == "blur_jpeg":
+            m_bj = step_mask(0.60, "blur_jpeg")
             flat = out.reshape(bsz * t_obs, channels, height, width)
             # Soft variable-strength Gaussian blur blend.
             blurred = F.conv2d(
@@ -596,8 +608,8 @@ class GPURobotArmAugmenter(nn.Module):
             out = torch.where(m_bj.view(bsz, 1, 1, 1, 1), bj_out, out)
 
         # 5. Sensor Gaussian noise (shared sigma & spatial map per sample across T).
-        m_ns = step_mask(0.45, "sensor_noise")
-        if m_ns.any():
+        if only is None or only == "sensor_noise":
+            m_ns = step_mask(0.45, "sensor_noise")
             sigma = self._rand_u(
                 (bsz, 1, 1, 1, 1), 1.5 / 255.0, 6.0 / 255.0, device, generator
             )
@@ -611,8 +623,8 @@ class GPURobotArmAugmenter(nn.Module):
             out = torch.where(m_ns.view(bsz, 1, 1, 1, 1), noisy, out)
 
         # 6. Camera mount affine jitter (aspect-corrected rotation, reflect padding).
-        m_jit = step_mask(0.75 if self.jitter_frac > 0.0 else 0.0, "mount_jitter")
-        if m_jit.any() and self.jitter_frac > 0.0:
+        if self.jitter_frac > 0.0 and (only is None or only == "mount_jitter"):
+            m_jit = step_mask(0.75, "mount_jitter")
             jf = self.jitter_frac
             tx_norm = self._rand_u((bsz,), -2.0 * jf, 2.0 * jf, device, generator)
             ty_norm = self._rand_u((bsz,), -2.0 * jf, 2.0 * jf, device, generator)
@@ -661,8 +673,8 @@ class GPURobotArmAugmenter(nn.Module):
             out = warped.reshape(bsz, t_obs, channels, height, width)
 
         # 7. Small micro-cutout (1-2 tiny mean-filled patches, prevents background memorization).
-        m_cut = step_mask(self.cutout_prob, "micro_cutout")
-        if m_cut.any():
+        if only == "micro_cutout" or (only is None and self.cutout_prob > 0.0):
+            m_cut = step_mask(self.cutout_prob, "micro_cutout")
             mean_col = out.mean(dim=(1, 3, 4), keepdim=True)
             keep_mask = torch.ones(
                 (bsz, height, width), device=device, dtype=torch.bool
@@ -2033,6 +2045,67 @@ def compute_step_lr(
     return base_lr * (0.01 + 0.99 * cosine)
 
 
+def compute_act_loss_detailed(
+    pred: torch.Tensor,
+    target: torch.Tensor,
+    mu: torch.Tensor,
+    logvar: torch.Tensor,
+    kl_beta: float,
+    horizon_weights: torch.Tensor | None = None,
+    kl_free_bits: float = 0.0,
+    vel_weight: float = 0.25,
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+]:
+    """Compute FP32 loss returning weighted/unweighted L1 and clamped/raw KL terms.
+
+    Returns:
+        (total_loss, l1_weighted, l1_unweighted, vel_loss, kl_clamped, kl_raw)
+    """
+    pred_f32 = pred.float()
+    target_f32 = target.float()
+    mu_f32 = mu.float()
+    logvar_f32 = logvar.float()
+
+    abs_err = torch.abs(pred_f32 - target_f32)
+    l1_unweighted = abs_err.mean()
+    if horizon_weights is not None:
+        l1_weighted = (abs_err * horizon_weights).mean()
+    else:
+        l1_weighted = l1_unweighted
+
+    if pred_f32.shape[1] > 1:
+        pred_vel = pred_f32[:, 1:, :] - pred_f32[:, :-1, :]
+        target_vel = target_f32[:, 1:, :] - target_f32[:, :-1, :]
+        vel_abs = torch.abs(pred_vel - target_vel)
+        if horizon_weights is not None:
+            vel_hw = horizon_weights[:, :-1, :]
+            vel_loss = (vel_abs * vel_hw).mean()
+        else:
+            vel_loss = vel_abs.mean()
+    else:
+        vel_loss = torch.zeros((), dtype=torch.float32, device=pred_f32.device)
+
+    kl_raw_per_dim = -0.5 * (1.0 + logvar_f32 - mu_f32.pow(2) - logvar_f32.exp())
+    kl_raw = kl_raw_per_dim.sum(dim=-1).mean()
+    if kl_free_bits > 0.0:
+        kl_clamped = (
+            torch.clamp(kl_raw_per_dim, min=float(kl_free_bits)).sum(dim=-1).mean()
+        )
+    else:
+        kl_clamped = kl_raw
+
+    total_loss = (
+        l1_weighted + float(vel_weight) * vel_loss + float(kl_beta) * kl_clamped
+    )
+    return total_loss, l1_weighted, l1_unweighted, vel_loss, kl_clamped, kl_raw
+
+
 def compute_act_loss(
     pred: torch.Tensor,
     target: torch.Tensor,
@@ -2041,33 +2114,20 @@ def compute_act_loss(
     kl_beta: float,
     horizon_weights: torch.Tensor | None = None,
     kl_free_bits: float = 0.0,
+    vel_weight: float = 0.25,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Compute FP32 (horizon-weighted) L1 + 0.25 * VelocityL1 + KL_annealing loss."""
-    pred_f32 = pred.float()
-    target_f32 = target.float()
-    mu_f32 = mu.float()
-    logvar_f32 = logvar.float()
-
-    abs_err = torch.abs(pred_f32 - target_f32)
-    if horizon_weights is not None:
-        l1_loss = (abs_err * horizon_weights).mean()
-    else:
-        l1_loss = abs_err.mean()
-
-    if pred_f32.shape[1] > 1:
-        pred_vel = pred_f32[:, 1:, :] - pred_f32[:, :-1, :]
-        target_vel = target_f32[:, 1:, :] - target_f32[:, :-1, :]
-        vel_loss = F.l1_loss(pred_vel, target_vel)
-    else:
-        vel_loss = torch.zeros((), dtype=torch.float32, device=pred_f32.device)
-
-    kl_per_dim = -0.5 * (1.0 + logvar_f32 - mu_f32.pow(2) - logvar_f32.exp())
-    if kl_free_bits > 0.0:
-        kl_per_dim = torch.clamp(kl_per_dim, min=float(kl_free_bits))
-    kl_div = kl_per_dim.sum(dim=-1).mean()
-
-    total_loss = l1_loss + 0.25 * vel_loss + float(kl_beta) * kl_div
-    return total_loss, l1_loss, vel_loss, kl_div
+    """Compute FP32 (horizon-weighted) L1 + vel_weight * VelocityL1 + KL_annealing loss."""
+    total_loss, l1_weighted, _, vel_loss, kl_clamped, _ = compute_act_loss_detailed(
+        pred=pred,
+        target=target,
+        mu=mu,
+        logvar=logvar,
+        kl_beta=kl_beta,
+        horizon_weights=horizon_weights,
+        kl_free_bits=kl_free_bits,
+        vel_weight=vel_weight,
+    )
+    return total_loss, l1_weighted, vel_loss, kl_clamped
 
 
 @torch.no_grad()
@@ -2082,6 +2142,7 @@ def evaluate_global(
     amp_dtype: torch.dtype = torch.float32,
     img_scale_t: torch.Tensor | None = None,
     img_bias_t: torch.Tensor | None = None,
+    near_k: int = 12,
 ) -> dict[str, Any]:
     """Accumulate full validation predictions before computing global degree metrics."""
     model.eval()
@@ -2144,6 +2205,8 @@ def evaluate_global(
 
     val_mae = float(np.mean(abs_err))
     val_mae_step0 = float(np.mean(abs_err[:, 0, :]))
+    eff_near_k = max(1, min(int(near_k), int(abs_err.shape[1])))
+    val_mae_near = float(np.mean(abs_err[:, :eff_near_k, :]))
     val_rmse = float(np.sqrt(np.mean(sq_err)))
     per_joint_vals = np.mean(abs_err, axis=(0, 1))
     per_joint_mae = {
@@ -2163,6 +2226,8 @@ def evaluate_global(
         "val_l1": round(float(total_val_l1.item()) / denom, 6),
         "val_mae": round(val_mae, 4),
         "val_mae_step0": round(val_mae_step0, 4),
+        "val_mae_near": round(val_mae_near, 4),
+        "near_k": int(eff_near_k),
         "val_rmse": round(val_rmse, 4),
         "per_joint_mae": per_joint_mae,
         "pred_jerk": round(pred_jerk, 4),
@@ -2188,6 +2253,7 @@ def safe_recalibrate_bn(
     img_bias_t: torch.Tensor,
     freeze_backbone_stages: int = 0,
     max_samples: int = 2048,
+    near_k: int = 5,
 ) -> tuple[bool, dict[str, Any] | None]:
     """Recalibrate unfrozen BatchNorm2d stats on clean train frames; keep ONLY if improved."""
     raw = getattr(model, "_orig_mod", model)
@@ -2257,6 +2323,7 @@ def safe_recalibrate_bn(
             amp_dtype=amp_dtype,
             img_scale_t=img_scale_t,
             img_bias_t=img_bias_t,
+            near_k=near_k,
         )
         after_metric = float(after_eval[best_metric_name])
         if math.isfinite(after_metric) and after_metric < before_metric:
@@ -2433,6 +2500,29 @@ def save_training_curves(
                 alpha=0.55,
                 color="tab:brown",
             )
+        near_pts = [
+            (int(h["epoch"]), float(h["val_mae_near"]))
+            for h in history
+            if h.get("val_mae_near") is not None
+        ]
+        if near_pts:
+            near_label_k = next(
+                (
+                    int(h["near_k"])
+                    for h in reversed(history)
+                    if h.get("near_k") is not None
+                ),
+                None,
+            )
+            lbl = f"Near ValMAE (k={near_label_k})" if near_label_k else "Near ValMAE"
+            ax1.plot(
+                [p[0] for p in near_pts],
+                [p[1] for p in near_pts],
+                label=lbl,
+                linewidth=1.3,
+                linestyle="-.",
+                color="tab:olive",
+            )
         ax1.plot(
             val_epochs,
             val_rmse,
@@ -2452,7 +2542,15 @@ def save_training_curves(
                 label=f"Best Ep {best_epoch}",
             )
             ax1.scatter(
-                [best_epoch], [val_mae[b_idx]], color="tab:green", s=65, zorder=5
+                [best_epoch],
+                [
+                    dict(near_pts).get(best_epoch, val_mae[b_idx])
+                    if best_metric_name == "val_mae_near"
+                    else val_mae[b_idx]
+                ],
+                color="tab:green",
+                s=65,
+                zorder=5,
             )
     ax1.axhline(
         1.5, color="tab:red", linestyle=":", linewidth=1.4, label="1.5 deg Gate"
@@ -2826,6 +2924,8 @@ def _save_best_checkpoint(
         "val_loss": float(val_res["val_loss"]),
         "val_l1": float(val_res["val_l1"]),
         "val_mae_step0": float(val_res["val_mae_step0"]),
+        "val_mae_near": float(val_res.get("val_mae_near", val_res["val_mae"])),
+        "near_k": int(val_res.get("near_k", 5)),
         "val_rmse": float(val_res["val_rmse"]),
         "per_joint_mae": {
             str(k): float(v) for k, v in val_res["per_joint_mae"].items()
@@ -2858,6 +2958,12 @@ def _save_last_checkpoint(
     stats: dict[str, Any],
     dataset_fingerprint: str,
     args: argparse.Namespace,
+    global_step: int | None = None,
+    batch_size: int | None = None,
+    steps_per_epoch: int | None = None,
+    horizon_decay: float | None = None,
+    near_k: int | None = None,
+    patience_anchor_epoch: int | None = None,
 ) -> None:
     """Persist full resumable training state atomically to last.pt."""
     src_model = getattr(model, "_orig_mod", model)
@@ -2873,6 +2979,18 @@ def _save_last_checkpoint(
             "best_metric_name": best_metric_name,
             "best_metric_value": best_metric_value,
             "best_epoch": best_epoch,
+            "global_step": int(global_step) if global_step is not None else None,
+            "batch_size": int(batch_size) if batch_size is not None else None,
+            "steps_per_epoch": int(steps_per_epoch)
+            if steps_per_epoch is not None
+            else None,
+            "horizon_decay": float(horizon_decay)
+            if horizon_decay is not None
+            else None,
+            "near_k": int(near_k) if near_k is not None else None,
+            "patience_anchor_epoch": (
+                int(patience_anchor_epoch) if patience_anchor_epoch is not None else 0
+            ),
             "stats": stats,
             "dataset_fingerprint": dataset_fingerprint,
             "args": vars(args),
@@ -2882,22 +3000,41 @@ def _save_last_checkpoint(
 
 
 def _load_metrics_history(
-    metrics_jsonl_path: Path, max_epoch: int
+    metrics_jsonl_path: Path,
+    max_epoch: int,
+    fallback_path: Path | None = None,
 ) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    if not metrics_jsonl_path.is_file():
-        return records
-    for line in metrics_jsonl_path.read_text(encoding="utf-8").splitlines():
+    src_path: Path | None = None
+    if metrics_jsonl_path.is_file():
+        src_path = metrics_jsonl_path
+    elif fallback_path is not None and fallback_path.is_file():
+        src_path = fallback_path
+    if src_path is None:
+        return []
+
+    by_epoch: dict[int, dict[str, Any]] = {}
+    for line in src_path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line:
             continue
         try:
             rec = json.loads(line)
-            if int(rec.get("epoch", 0)) <= max_epoch:
-                records.append(rec)
+            ep = int(rec.get("epoch", 0))
+            if 1 <= ep <= max_epoch:
+                by_epoch[ep] = rec
         except (ValueError, TypeError):
             continue
-    return records
+    return [by_epoch[ep] for ep in sorted(by_epoch)]
+
+
+def _write_metrics_history_atomic(
+    metrics_jsonl_path: Path, records: list[dict[str, Any]]
+) -> None:
+    metrics_jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = metrics_jsonl_path.with_name(f".{metrics_jsonl_path.name}.tmp")
+    content = "".join(json.dumps(rec) + "\n" for rec in records)
+    tmp_path.write_text(content, encoding="utf-8")
+    os.replace(tmp_path, metrics_jsonl_path)
 
 
 def _validate_stats(stats: dict[str, Any], num_joints: int) -> None:
@@ -2937,6 +3074,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--kl-warmup-epochs", type=int, default=None)
     parser.add_argument("--kl-free-bits", type=float, default=0.0)
     parser.add_argument("--horizon-decay", type=float, default=0.0)
+    parser.add_argument("--vel-weight", type=float, default=0.25)
     parser.add_argument("--freeze-backbone-epochs", type=int, default=0)
     parser.add_argument("--freeze-backbone-stages", type=int, default=0)
     parser.add_argument("--train-stride", type=int, default=1)
@@ -2956,8 +3094,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--best-metric",
         type=str,
         default="val_mae",
-        choices=("val_mae", "val_mae_step0", "val_rmse"),
+        choices=("val_mae", "val_mae_step0", "val_mae_near", "val_rmse"),
     )
+    parser.add_argument("--near-k", type=int, default=5)
     parser.add_argument("--val-every", type=int, default=1)
     parser.add_argument("--log-every", type=int, default=5)
     parser.add_argument("--viz-every", type=int, default=10)
@@ -2969,6 +3108,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--compile", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--resume", type=str, default=None)
+    parser.add_argument("--extra-epochs", type=int, default=0)
+    parser.add_argument("--reset-optimizer", action="store_true")
+    parser.add_argument("--reset-lr", action="store_true")
+    parser.add_argument("--warmup-frac", type=float, default=0.05)
+    parser.add_argument("--reset-patience", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -3060,6 +3204,9 @@ def main(argv: list[str] | None = None) -> int:
         else (10 if is_overfit else 5)
     )
     best_metric_name = str(args.best_metric)
+    near_k = max(1, min(int(args.near_k), max(1, chunk_size)))
+    vel_weight = max(0.0, float(args.vel_weight))
+    warmup_frac = min(max(0.0, float(args.warmup_frac)), 0.5)
     val_every = max(1, int(args.val_every))
     log_every = max(1, int(args.log_every))
     viz_every = max(1, int(args.viz_every))
@@ -3387,7 +3534,8 @@ def main(argv: list[str] | None = None) -> int:
         f"dropout={effective_dropout:g} | wd={effective_weight_decay:g} | "
         f"token_drop={effective_token_dropout:g} | drop_path={effective_drop_path:g} | "
         f"state_noise={effective_state_noise:g} | jitter={args.jitter_frac:g} | "
-        f"cutout_p={args.cutout_prob:g} | kl_w={kl_weight:g} (warm {kl_warmup_epochs}ep) | "
+        f"cutout_p={args.cutout_prob:g} | kl_w={kl_weight:g} (warm {kl_warmup_epochs}ep, fb={args.kl_free_bits:g}) | "
+        f"h_decay={args.horizon_decay:g} | vel_w={vel_weight:g} | near_k={near_k} | "
         f"freeze_bb_ep={freeze_ep} | ema={args.ema_decay:g} | eval={eval_source} | "
         f"patience={patience} | steps/ep={steps_per_epoch}"
     )
@@ -3437,25 +3585,40 @@ def main(argv: list[str] | None = None) -> int:
     best_weights_source = "ema"
     history: list[dict[str, Any]] = []
     metrics_jsonl_path = output_dir / "metrics.jsonl"
+    best_pt_path = output_dir / "best.pt"
+    last_pt_path = output_dir / "last.pt"
+
+    resumed_from_ckpt = False
+    is_last_ckpt = False
+    saved_global_step: int | None = None
+    saved_steps_per_epoch: int | None = None
+    patience_anchor_epoch = 0
 
     if args.resume:
         resume_path = Path(args.resume).expanduser()
-        if resume_path.is_file():
-            ckpt = torch.load(resume_path, map_location="cpu", weights_only=False)
-            model.load_state_dict(_strip_compile_prefix(ckpt["model_state_dict"]))
-            if "ema_state_dict" in ckpt:
-                ema.ema_model.load_state_dict(
-                    _strip_compile_prefix(ckpt["ema_state_dict"])
-                )
-            else:
-                ema.ema_model.load_state_dict(
-                    _strip_compile_prefix(ckpt["model_state_dict"])
-                )
+        if not resume_path.is_file():
+            print(f"[ERROR] --resume file not found: {resume_path}")
+            return 1
+
+        resumed_from_ckpt = True
+        ckpt = torch.load(resume_path, map_location="cpu", weights_only=False)
+        if not isinstance(ckpt, dict):
+            print(f"[ERROR] Unsupported checkpoint format at {resume_path}")
+            return 1
+
+        is_last_ckpt = ("optimizer_state_dict" in ckpt) or ("ema_updates" in ckpt)
+        ckpt_kind = "last.pt" if is_last_ckpt else "best.pt"
+
+        if is_last_ckpt:
+            model_sd = _strip_compile_prefix(ckpt["model_state_dict"])
+            ema_sd = (
+                _strip_compile_prefix(ckpt["ema_state_dict"])
+                if "ema_state_dict" in ckpt
+                else model_sd
+            )
+            model.load_state_dict(model_sd)
+            ema.ema_model.load_state_dict(ema_sd)
             ema.updates = int(ckpt.get("ema_updates", 0))
-            if "optimizer_state_dict" in ckpt:
-                optimizer.load_state_dict(ckpt["optimizer_state_dict"])
-            if use_scaler and "scaler_state_dict" in ckpt:
-                scaler.load_state_dict(ckpt["scaler_state_dict"])
             start_epoch = int(ckpt.get("epoch", -1)) + 1
             best_val_mae = float(ckpt.get("best_val_mae", float("inf")))
             saved_metric_name = ckpt.get("best_metric_name")
@@ -3467,13 +3630,154 @@ def main(argv: list[str] | None = None) -> int:
                 )
             raw_best_ep = ckpt.get("best_epoch")
             best_epoch = int(raw_best_ep) if raw_best_ep is not None else None
-            history = _load_metrics_history(metrics_jsonl_path, max_epoch=start_epoch)
-            print(
-                f"[RESUME] Loaded {resume_path} at epoch {start_epoch} | "
-                f"best={best_metric_value:.4f}@{best_epoch}"
+            saved_global_step = (
+                int(ckpt["global_step"])
+                if ckpt.get("global_step") is not None
+                else None
             )
+            saved_steps_per_epoch = (
+                int(ckpt["steps_per_epoch"])
+                if ckpt.get("steps_per_epoch") is not None
+                else None
+            )
+            patience_anchor_epoch = int(ckpt.get("patience_anchor_epoch") or 0)
         else:
-            print(f"[WARN] --resume file not found: {resume_path}; starting fresh.")
+            best_sd = extract_model_state_dict(ckpt)
+            model.load_state_dict(best_sd)
+            ema.ema_model.load_state_dict(best_sd)
+            # Keep EMA smoothing responsive without resetting decay toward 0.1 on step 1.
+            ema.updates = max(2000, int(ckpt.get("ema_updates", 0)))
+            # best.pt stores 1-indexed epoch.
+            start_epoch = max(0, int(ckpt.get("epoch", 0)))
+            best_val_mae = float(ckpt.get("val_mae", float("inf")))
+            saved_metric_name = ckpt.get("best_metric_name")
+            if (
+                saved_metric_name == best_metric_name
+                and ckpt.get("best_metric_value") is not None
+            ):
+                best_metric_value = float(ckpt["best_metric_value"])
+            elif best_metric_name in ckpt and ckpt[best_metric_name] is not None:
+                best_metric_value = float(ckpt[best_metric_name])
+            else:
+                best_metric_value = (
+                    best_val_mae if best_metric_name == "val_mae" else float("inf")
+                )
+            best_epoch = int(ckpt["epoch"]) if ckpt.get("epoch") is not None else None
+            best_weights_source = str(ckpt.get("weights_source", "ema"))
+
+        # Check dataset & hyperparameter drift against saved checkpoint.
+        diffs: list[str] = []
+        saved_fp = ckpt.get("dataset_fingerprint")
+        if (
+            saved_fp
+            and saved_fp != "unknown"
+            and dataset_fingerprint != "unknown"
+            and str(saved_fp) != str(dataset_fingerprint)
+        ):
+            diffs.append(f"dataset_fingerprint ({saved_fp} -> {dataset_fingerprint})")
+        saved_args = ckpt.get("args") if isinstance(ckpt.get("args"), dict) else {}
+        saved_bs = ckpt.get("batch_size") or saved_args.get("batch_size")
+        if saved_bs is not None and int(saved_bs) != int(eff_batch_size):
+            diffs.append(f"batch_size ({int(saved_bs)} -> {eff_batch_size})")
+        saved_hd = (
+            ckpt.get("horizon_decay")
+            if ckpt.get("horizon_decay") is not None
+            else saved_args.get("horizon_decay")
+        )
+        if (
+            saved_hd is not None
+            and abs(float(saved_hd) - float(args.horizon_decay)) > 1e-9
+        ):
+            diffs.append(
+                f"horizon_decay ({float(saved_hd):g} -> {args.horizon_decay:g})"
+            )
+        if saved_metric_name and saved_metric_name != best_metric_name:
+            diffs.append(f"best_metric ({saved_metric_name} -> {best_metric_name})")
+        if diffs:
+            print(f"[RESUME DIFF] Changed settings vs checkpoint: {'; '.join(diffs)}")
+
+        # Load optimizer / scaler only when resuming last.pt without --reset-optimizer.
+        if (
+            is_last_ckpt
+            and (not args.reset_optimizer)
+            and ("optimizer_state_dict" in ckpt)
+        ):
+            target_wds = [float(pg["weight_decay"]) for pg in optimizer.param_groups]
+            target_scales = [
+                float(pg.get("lr_scale", args.backbone_lr_scale if i < 2 else 1.0))
+                for i, pg in enumerate(optimizer.param_groups)
+            ]
+            saved_opt = ckpt["optimizer_state_dict"]
+            if len(saved_opt.get("param_groups", [])) == len(optimizer.param_groups):
+                optimizer.load_state_dict(saved_opt)
+                # Re-apply requested weight_decay and lr_scale after loading optimizer state.
+                for pg, wd_new, sc_new in zip(
+                    optimizer.param_groups, target_wds, target_scales
+                ):
+                    pg["weight_decay"] = wd_new
+                    pg["lr_scale"] = sc_new
+                if use_scaler and ("scaler_state_dict" in ckpt):
+                    scaler.load_state_dict(ckpt["scaler_state_dict"])
+            else:
+                print(
+                    "[WARN] Optimizer param_group count mismatch; starting with fresh optimizer state."
+                )
+        elif args.reset_optimizer:
+            print(
+                "[RESUME] --reset-optimizer active: using fresh AdamW & GradScaler state."
+            )
+
+        if args.extra_epochs > 0:
+            epochs = start_epoch + int(args.extra_epochs)
+            print(
+                f"[RESUME] --extra-epochs={int(args.extra_epochs)} -> target epochs={epochs}"
+            )
+
+        if start_epoch >= epochs:
+            print(
+                f"[ERROR] Resume start_epoch={start_epoch} >= target epochs={epochs}. "
+                f"Increase --epochs above {start_epoch} or pass --extra-epochs N."
+            )
+            return 1
+
+        if args.reset_patience:
+            patience_anchor_epoch = start_epoch
+            print(
+                f"[RESUME] --reset-patience active: counting patience from epoch {start_epoch} "
+                f"(kept best threshold {best_metric_value:.4f}@{best_epoch})."
+            )
+
+        # Ensure output_dir/best.pt exists when resuming from a different directory (e.g. Kaggle Input).
+        if not best_pt_path.is_file():
+            if not is_last_ckpt and resume_path.resolve() != best_pt_path.resolve():
+                shutil.copy2(resume_path, best_pt_path)
+                print(f"[RESUME] Synced best.pt -> {best_pt_path}")
+            elif (resume_path.parent / "best.pt").is_file() and (
+                resume_path.parent / "best.pt"
+            ).resolve() != best_pt_path.resolve():
+                shutil.copy2(resume_path.parent / "best.pt", best_pt_path)
+                print(
+                    f"[RESUME] Synced {resume_path.parent / 'best.pt'} -> {best_pt_path}"
+                )
+
+        fallback_hist = (
+            resume_path.parent / "metrics.jsonl"
+            if resume_path.parent.resolve() != output_dir.resolve()
+            else None
+        )
+        history = _load_metrics_history(
+            metrics_jsonl_path,
+            max_epoch=start_epoch,
+            fallback_path=fallback_hist,
+        )
+        if history or metrics_jsonl_path.is_file():
+            _write_metrics_history_atomic(metrics_jsonl_path, history)
+
+        print(
+            f"[RESUME] Loaded {ckpt_kind} {resume_path} -> start_epoch={start_epoch}/{epochs} | "
+            f"best={best_metric_value:.4f}@{best_epoch} ({best_metric_name}) | "
+            f"history={len(history)} eps"
+        )
 
     if args.compile and device.type == "cuda":
         try:
@@ -3482,13 +3786,53 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"[WARN] torch.compile skipped: {exc}")
 
-    total_steps = epochs * steps_per_epoch
-    warmup_steps = max(10, int(0.05 * total_steps))
     if start_epoch == 0 and metrics_jsonl_path.exists():
         metrics_jsonl_path.unlink()
 
-    best_pt_path = output_dir / "best.pt"
-    last_pt_path = output_dir / "last.pt"
+    sched_reset = bool(
+        resumed_from_ckpt
+        and (args.reset_lr or args.reset_optimizer or (not is_last_ckpt))
+    )
+    if (
+        resumed_from_ckpt
+        and (not sched_reset)
+        and saved_global_step is not None
+        and saved_steps_per_epoch == steps_per_epoch
+    ):
+        global_step = saved_global_step
+    else:
+        global_step = start_epoch * steps_per_epoch
+
+    if sched_reset:
+        sched_step = 0
+        sched_total_steps = max(1, (epochs - start_epoch) * steps_per_epoch)
+        warmup_steps = (
+            max(1, int(round(warmup_frac * sched_total_steps)))
+            if warmup_frac > 0.0
+            else 0
+        )
+    else:
+        sched_step = global_step
+        sched_total_steps = max(1, epochs * steps_per_epoch)
+        warmup_steps = (
+            max(10, int(round(warmup_frac * sched_total_steps)))
+            if warmup_frac > 0.0
+            else 0
+        )
+
+    lr_start_preview = compute_step_lr(
+        args.lr, sched_step, sched_total_steps, warmup_steps
+    )
+    lr_end_preview = compute_step_lr(
+        args.lr, max(0, sched_total_steps - 1), sched_total_steps, warmup_steps
+    )
+    print(
+        f"[LR SCHEDULE] mode={'reset-cosine' if sched_reset else 'continuous-cosine'} | "
+        f"sched_step={sched_step}/{sched_total_steps} (warm={warmup_steps}) | "
+        f"head_lr: {lr_start_preview:.2e} -> {lr_end_preview:.2e} "
+        f"(backbone x{args.backbone_lr_scale:g})"
+    )
+
     curves_png_path = visuals_dir / "learning_curves.png"
     traj_latest_png_path = visuals_dir / "val_trajectories_latest.png"
     traj_best_png_path = visuals_dir / "val_trajectories_best.png"
@@ -3501,7 +3845,6 @@ def main(argv: list[str] | None = None) -> int:
     aug_gen = torch.Generator(device=device)
     aug_gen.manual_seed(args.seed + 1337)
 
-    global_step = start_epoch * steps_per_epoch
     last_completed_epoch = start_epoch - 1
     early_stopped_reason: str | None = None
 
@@ -3518,9 +3861,15 @@ def main(argv: list[str] | None = None) -> int:
 
             kl_beta = kl_weight * min(1.0, float(epoch + 1) / float(kl_warmup_epochs))
             ep_loss_sum = torch.zeros((), dtype=torch.float32, device=device)
-            ep_l1_sum = torch.zeros((), dtype=torch.float32, device=device)
+            ep_l1_w_sum = torch.zeros((), dtype=torch.float32, device=device)
+            ep_l1_unw_sum = torch.zeros((), dtype=torch.float32, device=device)
             ep_vel_sum = torch.zeros((), dtype=torch.float32, device=device)
             ep_kl_sum = torch.zeros((), dtype=torch.float32, device=device)
+            ep_kl_raw_sum = torch.zeros((), dtype=torch.float32, device=device)
+            ep_finite_samples = torch.zeros((), dtype=torch.float32, device=device)
+            ep_nonfinite_steps = torch.zeros((), dtype=torch.int64, device=device)
+            ep_last_nf_checked = 0
+            ep_step_idx = 0
             ep_samples = 0
 
             data_s = 0.0
@@ -3548,9 +3897,9 @@ def main(argv: list[str] | None = None) -> int:
 
                 if imgs.dtype == torch.uint8:
                     # Convert uint8 -> [0, 1] float32 -> GPU aug -> ImageNet normalize.
+                    # Skip redundant .contiguous() copy so T=1 keeps NHWC/channels_last layout directly.
                     imgs_f = (
                         imgs.permute(0, 1, 4, 2, 3)
-                        .contiguous()
                         .to(dtype=torch.float32)
                         .mul_(1.0 / 255.0)
                     )
@@ -3568,8 +3917,8 @@ def main(argv: list[str] | None = None) -> int:
 
                 curr_lr = compute_step_lr(
                     base_lr=args.lr,
-                    step=global_step,
-                    total_steps=total_steps,
+                    step=sched_step,
+                    total_steps=sched_total_steps,
                     warmup_steps=warmup_steps,
                 )
                 for pg_idx, pg in enumerate(optimizer.param_groups):
@@ -3584,7 +3933,14 @@ def main(argv: list[str] | None = None) -> int:
 
                 with _make_autocast(device.type, amp_dtype, use_amp):
                     pred, mu, logvar = model(imgs, state, actions=target)
-                    total_loss, l1_loss, vel_loss, kl_div = compute_act_loss(
+                    (
+                        total_loss,
+                        l1_w_loss,
+                        l1_unw_loss,
+                        vel_loss,
+                        kl_div,
+                        kl_raw,
+                    ) = compute_act_loss_detailed(
                         pred=pred,
                         target=target,
                         mu=mu,
@@ -3592,43 +3948,94 @@ def main(argv: list[str] | None = None) -> int:
                         kl_beta=kl_beta,
                         horizon_weights=horizon_weights_t,
                         kl_free_bits=args.kl_free_bits,
+                        vel_weight=vel_weight,
                     )
 
-                if not torch.isfinite(total_loss):
-                    consecutive_nonfinite += 1
-                    print(
-                        f"[WARN] Non-finite loss detected at ep {epoch + 1}, step {global_step} "
-                        f"({consecutive_nonfinite}/{MAX_CONSECUTIVE_NONFINITE}); skipping step."
-                    )
-                    optimizer.zero_grad(set_to_none=True)
-                    if consecutive_nonfinite >= MAX_CONSECUTIVE_NONFINITE:
-                        raise RuntimeError(
-                            "Aborting due to repeated non-finite (NaN/Inf) losses."
-                        )
-                    t_fetch0 = time.perf_counter()
-                    continue
-                consecutive_nonfinite = 0
-
+                bsz = int(imgs.shape[0])
                 if use_scaler:
+                    # GradScaler skips weight updates automatically on Inf/NaN gradients;
+                    # avoid a blocking CPU-GPU sync on every step and check periodically.
+                    loss_finite = torch.isfinite(total_loss.detach())
+                    ep_nonfinite_steps += (~loss_finite).to(dtype=torch.int64)
+
                     scaler.scale(total_loss).backward()
                     scaler.unscale_(optimizer)
                     torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
                     scaler.step(optimizer)
                     scaler.update()
+
+                    zero_f = total_loss.new_zeros((), dtype=torch.float32)
+                    bsz_f = total_loss.new_tensor(float(bsz), dtype=torch.float32)
+                    ep_loss_sum += (
+                        torch.where(loss_finite, total_loss.detach(), zero_f) * bsz_f
+                    )
+                    ep_l1_w_sum += (
+                        torch.where(loss_finite, l1_w_loss.detach(), zero_f) * bsz_f
+                    )
+                    ep_l1_unw_sum += (
+                        torch.where(loss_finite, l1_unw_loss.detach(), zero_f) * bsz_f
+                    )
+                    ep_vel_sum += (
+                        torch.where(loss_finite, vel_loss.detach(), zero_f) * bsz_f
+                    )
+                    ep_kl_sum += (
+                        torch.where(loss_finite, kl_div.detach(), zero_f) * bsz_f
+                    )
+                    ep_kl_raw_sum += (
+                        torch.where(loss_finite, kl_raw.detach(), zero_f) * bsz_f
+                    )
+                    ep_finite_samples += torch.where(loss_finite, bsz_f, zero_f)
+
+                    if (ep_step_idx + 1) % 50 == 0:
+                        nf_now = int(ep_nonfinite_steps.item())
+                        nf_delta = nf_now - ep_last_nf_checked
+                        if nf_delta > 0:
+                            consecutive_nonfinite += nf_delta
+                            print(
+                                f"[WARN] {nf_delta} non-finite loss step(s) detected by ep {epoch + 1}, "
+                                f"step {global_step + 1} (total_ep={nf_now}, streak={consecutive_nonfinite}/{MAX_CONSECUTIVE_NONFINITE})."
+                            )
+                            if consecutive_nonfinite >= MAX_CONSECUTIVE_NONFINITE:
+                                raise RuntimeError(
+                                    "Aborting due to repeated non-finite (NaN/Inf) losses."
+                                )
+                        else:
+                            consecutive_nonfinite = 0
+                        ep_last_nf_checked = nf_now
                 else:
+                    if not torch.isfinite(total_loss):
+                        consecutive_nonfinite += 1
+                        print(
+                            f"[WARN] Non-finite loss detected at ep {epoch + 1}, step {global_step} "
+                            f"({consecutive_nonfinite}/{MAX_CONSECUTIVE_NONFINITE}); skipping step."
+                        )
+                        optimizer.zero_grad(set_to_none=True)
+                        if consecutive_nonfinite >= MAX_CONSECUTIVE_NONFINITE:
+                            raise RuntimeError(
+                                "Aborting due to repeated non-finite (NaN/Inf) losses."
+                            )
+                        ep_step_idx += 1
+                        t_fetch0 = time.perf_counter()
+                        continue
+                    consecutive_nonfinite = 0
+
                     total_loss.backward()
                     torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
                     optimizer.step()
 
+                    ep_loss_sum += total_loss.detach() * bsz
+                    ep_l1_w_sum += l1_w_loss.detach() * bsz
+                    ep_l1_unw_sum += l1_unw_loss.detach() * bsz
+                    ep_vel_sum += vel_loss.detach() * bsz
+                    ep_kl_sum += kl_div.detach() * bsz
+                    ep_kl_raw_sum += kl_raw.detach() * bsz
+                    ep_finite_samples += float(bsz)
+
                 src_for_ema = getattr(model, "_orig_mod", model)
                 ema.update(src_for_ema)
                 global_step += 1
-
-                bsz = int(imgs.shape[0])
-                ep_loss_sum += total_loss.detach() * bsz
-                ep_l1_sum += l1_loss.detach() * bsz
-                ep_vel_sum += vel_loss.detach() * bsz
-                ep_kl_sum += kl_div.detach() * bsz
+                sched_step += 1
+                ep_step_idx += 1
                 ep_samples += bsz
 
                 t_gpu1 = time.perf_counter()
@@ -3660,6 +4067,7 @@ def main(argv: list[str] | None = None) -> int:
                         amp_dtype=amp_dtype,
                         img_scale_t=img_scale_t,
                         img_bias_t=img_bias_t,
+                        near_k=near_k,
                     )
                     ema_val_mae = float(ema_res["val_mae"])
                 else:
@@ -3677,6 +4085,7 @@ def main(argv: list[str] | None = None) -> int:
                         amp_dtype=amp_dtype,
                         img_scale_t=img_scale_t,
                         img_bias_t=img_bias_t,
+                        near_k=near_k,
                     )
                     raw_val_mae = float(raw_res["val_mae"])
                 else:
@@ -3737,18 +4146,41 @@ def main(argv: list[str] | None = None) -> int:
             val_s = time.perf_counter() - t_val0
 
             t_io0 = time.perf_counter()
-            denom = float(max(1, ep_samples))
-            train_l1_val = float(ep_l1_sum.item()) / denom
+            nf_ep = int(ep_nonfinite_steps.item()) if use_scaler else 0
+            if use_scaler:
+                nf_tail = nf_ep - ep_last_nf_checked
+                if nf_tail > 0:
+                    consecutive_nonfinite += nf_tail
+                    print(
+                        f"[WARN] {nf_tail} non-finite loss step(s) detected at end of ep {epoch + 1} "
+                        f"(total_ep={nf_ep}, streak={consecutive_nonfinite}/{MAX_CONSECUTIVE_NONFINITE})."
+                    )
+                    if consecutive_nonfinite >= MAX_CONSECUTIVE_NONFINITE:
+                        raise RuntimeError(
+                            "Aborting due to repeated non-finite (NaN/Inf) losses."
+                        )
+                elif nf_ep == 0:
+                    consecutive_nonfinite = 0
+            denom = max(1.0, float(ep_finite_samples.item()))
+            train_l1_unw_val = float(ep_l1_unw_sum.item()) / denom
+            train_l1_w_val = float(ep_l1_w_sum.item()) / denom
+            train_kl_val = float(ep_kl_sum.item()) / denom
+            train_kl_raw_val = float(ep_kl_raw_sum.item()) / denom
             record = {
                 "epoch": epoch + 1,
                 "lr": round(float(optimizer.param_groups[-1]["lr"]), 8),
                 "train_loss": round(float(ep_loss_sum.item()) / denom, 6),
-                "train_l1": round(train_l1_val, 6),
+                "train_l1": round(train_l1_unw_val, 6),
+                "train_l1_weighted": round(train_l1_w_val, 6),
                 "train_vel_l1": round(float(ep_vel_sum.item()) / denom, 6),
-                "train_kl": round(float(ep_kl_sum.item()) / denom, 6),
+                "train_kl": round(train_kl_val, 6),
+                "train_kl_raw": round(train_kl_raw_val, 6),
+                "nonfinite_steps": nf_ep,
                 "val_loss": val_res.get("val_loss"),
                 "val_l1": val_res.get("val_l1"),
                 "val_mae": val_res.get("val_mae"),
+                "val_mae_near": val_res.get("val_mae_near"),
+                "near_k": near_k if should_val else None,
                 "ema_val_mae": ema_val_mae,
                 "raw_val_mae": raw_val_mae,
                 "weights_source": picked_source if should_val else None,
@@ -3768,18 +4200,20 @@ def main(argv: list[str] | None = None) -> int:
                 "val_s": round(val_s, 2),
             }
             history.append(record)
-            with metrics_jsonl_path.open("a", encoding="utf-8") as mf:
-                mf.write(json.dumps(record) + "\n")
 
             last_completed_epoch = epoch
 
             # Check early stopping / wall-clock budget.
             elapsed_min = (time.perf_counter() - run_start_wall) / 60.0
+            ref_best_epoch = (
+                max(best_epoch, patience_anchor_epoch)
+                if best_epoch is not None
+                else patience_anchor_epoch
+            )
             if (
                 patience > 0
                 and (epoch + 1) >= min_epochs
-                and best_epoch is not None
-                and ((epoch + 1) - best_epoch) >= patience
+                and ((epoch + 1) - ref_best_epoch) >= patience
             ):
                 early_stopped_reason = (
                     f"EarlyStopping (no {best_metric_name} gain for {patience} epochs)"
@@ -3809,6 +4243,12 @@ def main(argv: list[str] | None = None) -> int:
                     stats=stats,
                     dataset_fingerprint=dataset_fingerprint,
                     args=args,
+                    global_step=global_step,
+                    batch_size=eff_batch_size,
+                    steps_per_epoch=steps_per_epoch,
+                    horizon_decay=args.horizon_decay,
+                    near_k=near_k,
+                    patience_anchor_epoch=patience_anchor_epoch,
                 )
 
             is_periodic_viz = (
@@ -3860,6 +4300,8 @@ def main(argv: list[str] | None = None) -> int:
             io_s = time.perf_counter() - t_io0
             epoch_dt = time.perf_counter() - t_ep0
             record["epoch_time_s"] = round(epoch_dt, 3)
+            with metrics_jsonl_path.open("a", encoding="utf-8") as mf:
+                mf.write(json.dumps(record) + "\n")
 
             if (
                 (epoch + 1) % log_every == 0
@@ -3874,18 +4316,27 @@ def main(argv: list[str] | None = None) -> int:
                     src_detail = ""
                     if ema_val_mae is not None and raw_val_mae is not None:
                         src_detail = f" (ema={ema_val_mae:.3f}, raw={raw_val_mae:.3f})"
-                    gap = float(val_res["val_l1"]) - train_l1_val
+                    near_val = val_res.get("val_mae_near")
+                    near_str = (
+                        f" near{near_k}={near_val:.3f}°" if near_val is not None else ""
+                    )
+                    gap = float(val_res["val_l1"]) - train_l1_unw_val
                     val_str = (
-                        f"ValMAE={val_res['val_mae']:.3f}°{src_detail} | "
+                        f"ValMAE={val_res['val_mae']:.3f}°{src_detail}{near_str} | "
                         f"ValL1={val_res['val_l1']:.4f} (gap={gap:+.4f})"
                     )
                 else:
                     val_str = "Val=SKIP"
+                kl_str = (
+                    f"KL={record['train_kl']:.3f}(raw={record['train_kl_raw']:.3f})"
+                    if args.kl_free_bits > 0.0
+                    else f"KL={record['train_kl']:.3f}"
+                )
                 print(
                     f"Ep {epoch + 1:03d}/{epochs:03d} ({epoch_dt:.1f}s "
                     f"[d={data_s:.1f} g={gpu_s:.1f} v={val_s:.1f} io={io_s:.1f}]){bb_tag} | "
-                    f"TrL1={train_l1_val:.4f} KL={record['train_kl']:.3f} | "
-                    f"{val_str} | Best={best_val_mae:.3f}@{best_epoch}({best_weights_source}){star}"
+                    f"TrL1={train_l1_unw_val:.4f} {kl_str} | "
+                    f"{val_str} | Best({best_metric_name})={best_metric_value:.3f}@{best_epoch}({best_weights_source}){star}"
                 )
 
             if early_stopped_reason is not None:
@@ -3925,6 +4376,7 @@ def main(argv: list[str] | None = None) -> int:
                 amp_dtype=amp_dtype,
                 img_scale_t=img_scale_t,
                 img_bias_t=img_bias_t,
+                near_k=near_k,
             )
             best_eval_mae = float(best_eval["val_mae"])
             before_metric = float(best_eval[best_metric_name])
@@ -3950,6 +4402,7 @@ def main(argv: list[str] | None = None) -> int:
                     img_scale_t=img_scale_t,
                     img_bias_t=img_bias_t,
                     freeze_backbone_stages=freeze_stages,
+                    near_k=near_k,
                 )
                 if kept and recalib_eval is not None:
                     best_eval = recalib_eval
@@ -4049,6 +4502,12 @@ def main(argv: list[str] | None = None) -> int:
                 stats=stats,
                 dataset_fingerprint=dataset_fingerprint,
                 args=args,
+                global_step=global_step,
+                batch_size=eff_batch_size,
+                steps_per_epoch=steps_per_epoch,
+                horizon_decay=args.horizon_decay,
+                near_k=near_k,
+                patience_anchor_epoch=patience_anchor_epoch,
             )
         if history:
             save_training_curves(
