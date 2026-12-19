@@ -284,10 +284,10 @@ class ControlConfig(BaseModel):
     def _validate_exec_chunk_steps(self) -> ControlConfig:
         if self.exec_chunk_steps is None:
             object.__setattr__(self, "exec_chunk_steps", self.chunk_size)
-        elif self.exec_chunk_steps > self.chunk_size:
+        elif self.exec_chunk_steps > self.chunk_size or self.exec_chunk_steps < 5:
             raise ValueError(
                 f"exec_chunk_steps ({self.exec_chunk_steps}) must be <= "
-                f"chunk_size ({self.chunk_size})"
+                f"chunk_size ({self.chunk_size}) and > (5)"
             )
         return self
 

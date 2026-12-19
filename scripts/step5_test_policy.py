@@ -73,8 +73,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--max-p95-ms",
         type=float,
-        default=30.0,
-        help="Maximum allowed p95 latency in milliseconds (default: 30.0)",
+        default=100.0,
+        help="Maximum allowed p95 latency in milliseconds (default: 100.0)",
     )
     return parser.parse_args(argv)
 
@@ -452,7 +452,7 @@ def _gate4_benchmark_cpu_latency(
         )
 
     print(
-        f"  [PASS] p95_latency_ms={metrics['p95']:.2f} ms <= {max_p95_ms:.2f} ms (25 Hz budget = 40.00 ms)."
+        f"  [PASS] p95_latency_ms={metrics['p95']:.2f} ms <= {max_p95_ms:.2f} ms (25 Hz budget with > 5 n_action_steps)."
     )
     return metrics
 
