@@ -22,7 +22,8 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
      smooth 4-servo motion within safe bounds; `make overfit` (`--overfit-n 3`)
      reaches `ValMAE < 1.5 deg` before collecting the full dataset.
   3. [Gate 3 - Latency & Throughput] Control loop sustains `25.0 Hz` (`40.0 ms`
-     period); ONNX Runtime CPU inference achieves `p95_latency_ms <= `100.0 ms`
+     period); ONNX Runtime CPU inference (asynchronous `InferenceWorker`, delay-compensated; the
+     `25 Hz` loop is the consumption rate, not the latency budget) achieves `p95_latency_ms <= 100.0 ms`
      over 100 runs with zero dynamic heap allocations on the hot path.
   4. [Gate 4 - Fail-Safe Resilience] Disconnecting IP camera/Wi-Fi, injecting `NaN`/`Inf`,
      or unplugging USB Serial triggers safe `hold_position()` within `<= 500 ms`
@@ -131,10 +132,14 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
   * `DEFAULT_HOME_POSE = [70, 40, 120, 5]`
   * `DEFAULT_JOINT_MIN = [0, 40, 115, 5]`
   * `DEFAULT_JOINT_MAX = [140, 100, 165, 20]`
-  * `SERVO_SPEED_DEG_PER_S = 600.0` (SG90: `60 deg / 0.1s`), `VELOCITY_SAFETY_FACTOR = 0.0.41666`
-  * `DEFAULT_MAX_STEP_PER_TICK = [10, 10, 10, 10]`)
+  * `SERVO_SPEED_DEG_PER_S = 600.0` (SG90: `60 deg / 0.1s`), `VELOCITY_SAFETY_FACTOR = 0.41666`
+  * `DEFAULT_MAX_STEP_PER_TICK = [10, 10, 10, 10]`
 - Ergonomic Default Key Map (`robot_config.json`; `Enter` or `Space` = Rec toggle, `r` = Home, `q` = Quit):
   * `{"w": [1, 5], "s": [1, -5], "a": [0, 5], "d": [0, -5], "i": [2, 5], "k": [2, -5], "j": [3, 5], "l": [3, -5]}`
+- ACT Chunking (`control` in `robot_config.json`):
+  * `chunk_size = 20` (model horizon, baked into the ONNX; changing it requires re-convert + retrain)
+  * `exec_chunk_steps = 11` (a.k.a. `n_action_steps`: number of actions executed from each predicted chunk;
+    inference-time only, no retrain; user-chosen, tested range `5 < exec_chunk_steps < chunk_size`)
 - Wire Protocol Constants:
   * `PACKET_HEADER = 0xAA`, `PACKET_SIZE = 6`, `CRC8_POLY = 0x07`, `CRC8_INIT = 0x00`
   * `PWM_FREQ_HZ = 50`, `PWM_RESOLUTION_BITS = 14`, `PWM_MIN_US = 500`, `PWM_MAX_US = 2500`
@@ -209,25 +214,25 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
   * Input 0 (`"observation.images.main"`): `float32`, shape `[B, 1, 3, 288, 352]`, `RGB` channel order,
     normalized via `(uint8 / 255.0 - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225]`.
   * Input 1 (`"observation.state"`): `float32`, shape `[B, 1, 4]`, normalized via `(state_deg - state_mean) / max(state_std, 1e-6)`.
-  * Output 0 (`"action"`): `float32`, shape `[B, 15, 4]`, denormalized via `pred * action_std + action_mean` (degrees).
+  * Output 0 (`"action"`): `float32`, shape `[B, 20, 4]`, denormalized via `pred * action_std + action_mean` (degrees).
 
 5. CONCURRENCY, OBSERVABILITY & DUAL-SIDE SAFETY SPEC [CORE]
 - Concurrency Topology:
   * `OpenCVCameraAdapter`: Validates IP camera URL string, sets `OPENCV_FFMPEG_CAPTURE_OPTIONS`
     timeouts before importing `cv2`, and calls single-argument `cv2.VideoCapture(url)` cleanly.
   * `CameraWorker` / `CameraFrameBuffer`: Dedicated daemon thread using `CameraPort`, exponential
-    reconnect backoff (`0.1s -> 1.0s` in runtime; `0.05s -> 1.0s` in collector), stamping each frame
+    reconnect backoff (`0.1s -> 1.0s`, from `camera.reconnect_min_s` / `camera.reconnect_max_s`), stamping each frame
     with `time.perf_counter()` immediately upon arrival.
   * `InferenceWorker`: Dedicated daemon thread owning `ACTPolicyRunner` exclusively; consumes
     latest `(frame, state, obs_ts)` from `Queue(maxsize=1)`, catches runtime exceptions cleanly,
     rejects non-finite (`NaN`/`Inf`) outputs, and publishes immutable `InferenceResult` to `Queue(maxsize=1)`.
   * `ControlLoop`: Monotonic `25 Hz` (`0.04s`) timer using `time.perf_counter()` (no catch-up bursts).
-    Uses `result.select_action_index(now, 0.04)` (`cursor = min(max(0, int((now - obs_timestamp) // 0.04)), 14)`)
+    Uses `result.select_action_index(now, 0.04)` (`cursor = min(max(0, int((now - obs_timestamp) // 0.04)), exec_chunk_steps - 1)`)
     to compensate for inference latency (~`22 ms`), applies `ArmController.step_to_target()`, and sends periodic `150 ms` heartbeats.
 - Dual-Side Watchdogs:
   * Startup Grace Period (`3.0s`): Waits cleanly for initial camera frame and first ONNX chunk without
     emitting false startup watchdog warnings.
-  * Host Watchdog: If `camera_age > 1.2s` or (`infer_age > 1.0s` and `active_chunk` exhausted), transitions
+  * Host Watchdog: If `camera_age > 1.2s` or (`infer_age > 1.0s` and `active_chunk` exhausted, i.e. `exec_chunk_steps` actions consumed), transitions
     to `HOLD` (`ArmController.hold_position()`), logs state transition once (no log spam), and continues
     `150 ms` heartbeats so MCU holds last safe angle.
   * MCU Hardware Watchdog (`500 ms`): ESP32 FreeRTOS task pinned to Core 1 (`xTaskCreatePinnedToCore`,
@@ -253,9 +258,9 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
     `dataset_raw/take_XXX/{images/frame_XXXXXX.jpg, meta.csv, mode.txt, take_meta.json}`.
   * Incremental conversion via `meta/processed_takes.json` (`--overwrite` required to rebuild from scratch),
     idle boundary trimming (`trim_idle_boundaries`: drop stationary start/end dead-zones where `||delta_state|| < eps`
-    and `||delta_action|| < eps`), rejecting episodes shorter than `chunk_size + n_obs_steps = 16` frames (`0.64 s`),
+    and `||delta_action|| < eps`), rejecting episodes shorter than `chunk_size + n_obs_steps = 21` frames (`0.84 s`),
     streaming MP4 encoding per episode (zero full-dataset RAM load), and writing SHA-256 `dataset_fingerprint` in `meta/manifest.json`.
-- Anti-Leakage Split & Stats (`n_obs_steps = 1`, `chunk_size = 15`):
+- Anti-Leakage Split & Stats (`n_obs_steps = 1`, `chunk_size = 20`):
   * Stratified split by task `mode` strictly at complete `episode_index` granularity (`meta/splits.json`):
     - `80% train / 10% val / 10% test` when total valid episodes `N >= 10` (guaranteeing `>= 1` val and `>= 1` test episode).
     - Graceful fallback to `80% train / 20% val` (`test = []`) when `N < 10` (e.g., 3–5 episode `--overfit-n 3` pilot runs).
@@ -277,7 +282,7 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
   1. `onnx.checker.check_model()` passes with single self-contained `.onnx` file (no `.data` sidecar).
   2. Real validation sample parity between PyTorch and ONNX Runtime: `max_abs_diff < 1e-4` in `step4_train_act.py` (stricter `1e-5` check in `test_tier3_policy_parity.py`).
   3. 100% finite outputs with expected shape `(B, chunk_size, num_joints)` within `[joint_min, joint_max]`.
-  4. `p95_latency_ms <= 100.0 ms` over 100 timed runs on target CPU (`<= 40.0 ms` 25 Hz budget).
+  4. `p95_latency_ms <= 100.0 ms` over 100 timed runs on target CPU (inference is asynchronous; `25 Hz` is the control/consumption rate, not the latency budget).
 
 8. CANONICAL REPOSITORY TREE & SKILL ROUTING MAP [CORE]
 cheap_arm_act/

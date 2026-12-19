@@ -39,7 +39,7 @@ Train an end-to-end visuomotor policy on a **free Kaggle GPU**, then deploy it i
 | | |
 | :-- | :-- |
 | 🧠 **Policy** | ACT: MobileNetV3-Small + CVAE + Transformer, exported as one self-contained ONNX |
-| ⏱️ **Real-time** | `25.0 Hz` loop (`40.0 ms` period) · `~25 ms` / `40 Hz` ONNX inference on CPU |
+| ⏱️ **Real-time** | `25.0 Hz` loop (`40.0 ms` period) · async ONNX inference `~25 ms` on CPU (gate: p95 `<= 100 ms`) |
 | 🦾 **Robot** | DIY laser-cut wooden 4-DOF arm with SG90 servos |
 | 🔌 **Link** | CRC-8 protected binary serial to a pure **ESP-IDF / FreeRTOS** ESP32 controller |
 | 👁️ **Vision** | A smartphone running **IP Camera Lite** is the only sensor |
@@ -150,8 +150,8 @@ All joints use `50 Hz`, 14-bit, `500–2500 us` LEDC PWM.
 
 | Signal / Joint | GPIO | LEDC Channel | Range (deg) | Home (deg) |
 | :-- | :-- | :-- | :-: | :-: |
-| **Joint 0 (Base)** | `GPIO_NUM_14` | `LEDC_CHANNEL_0` | `[15, 125]` | `70` |
-| **Joint 1 (Shoulder)** | `GPIO_NUM_27` | `LEDC_CHANNEL_1` | `[40, 10]` | `40` |
+| **Joint 0 (Base)** | `GPIO_NUM_14` | `LEDC_CHANNEL_0` | `[0, 140]` | `70` |
+| **Joint 1 (Shoulder)** | `GPIO_NUM_27` | `LEDC_CHANNEL_1` | `[40, 100]` | `40` |
 | **Joint 2 (Elbow)** | `GPIO_NUM_26` | `LEDC_CHANNEL_2` | `[115, 165]` | `120` |
 | **Joint 3 (Gripper)** | `GPIO_NUM_25` | `LEDC_CHANNEL_3` | `[5, 20]` | `5` |
 | **Status LED** | `GPIO_NUM_2` | Onboard blue LED (ON = Active, 5 Hz = WDT Hold) | — | — |
@@ -167,7 +167,7 @@ Set the stream URL once in `src/vla_arm_nodes/config/robot_config.json`:
 
 ```json
 "camera": {
-  "source": "http://192.168.3.104:8081"
+  "source": "http://192.168.3.102:8081"
 }
 ```
 
@@ -273,60 +273,50 @@ In a Kaggle notebook (**GPU T4/P100**):
 ```
 
 **Sanity gate first** (3 episodes; augmentation, dropout, weight decay, and early stopping are automatically turned off, target `ValMAE < 1.5 deg`)
-
+<details>
+<summary><b>👉 Bấm để xem lệnh Train đầy đủ (Click to expand)</b></summary>
 ```bash
-!python3 /kaggle/working/step4_train_act.py \
-    --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset \
-    --output-dir /kaggle/working/overfit_out \
-    --onnx-out /kaggle/working/cheap_arm_act_overfit.onnx \
-    --visuals-dir /kaggle/working/overfit_out/visuals \
-    --overfit-n 3 \
-    --cache-in-ram \
-    --epochs 240 \
-    --batch-size 16 \
-    --lr 2e-4 \
-    --kl-weight 1.0 \
-    --kl-warmup-epochs 10 \
-    --eval-source both \
-    --val-every 5 \
-    --log-every 10 \
-    --viz-every 20 \
-    --save-every 20
+!python3 /kaggle/input/datasets/lamlilac111223/train/step4_train_act.py \
+  --dataset-dir /kaggle/input/datasets/lamlilac111223/data/lerobot_dataset \
+  --output-dir /kaggle/working/overfit_out \
+  --onnx-out /kaggle/working/cheap_arm_act_overfit.onnx \
+  --visuals-dir /kaggle/working/overfit_out/visuals \
+  --overfit-n 3 \
+  --cache-in-ram \
+  --val-every 5 \
+  --log-every 10 \
+  --viz-every 20 \
+  --save-every 20
 ```
-
+</details>
 **Then the full training run**
-
+<details>
+<summary><b>👉 Bấm để xem lệnh Train đầy đủ (Click to expand)</b></summary>
 ```bash
-!python3 /kaggle/working/step4_train_act.py \
-  --dataset-dir /kaggle/input/cheap-arm-dataset/lerobot_dataset \
+!python3 /kaggle/input/datasets/lamlilac111223/train/step4_train_act.py \
+  --dataset-dir /kaggle/input/datasets/lamlilac111223/data/lerobot_dataset \
   --output-dir /kaggle/working/act_outputs \
   --onnx-out /kaggle/working/cheap_arm_act.onnx \
-  --visuals-dir /kaggle/working/runs/visuals \
+  --visuals-dir /kaggle/working/runs/visuals_tune \
   --cache-in-ram \
   --batch-size 64 \
-  --lr 2e-4 \
-  --backbone-lr-scale 0.1 \
-  --freeze-backbone-epochs 3 \
-  --dropout 0.25 \
-  --weight-decay 0.05 \
-  --token-dropout 0.10 \
-  --drop-path 0.10 \
-  --state-noise-std 0.02 \
-  --cutout-prob 0.25 \
-  --kl-weight 10.0 \
-  --kl-warmup-epochs 5 \
-  --horizon-decay 0.05 \
-  --ema-decay 0.995 \
-  --eval-source both \
-  --patience 10 \
-  --min-epochs 12 \
-  --epochs 80 \
-  --val-every 1 \
+  --backbone-lr-scale 0.15 \
+  --freeze-backbone-epochs 2 \
+  --dropout 0.18 \
+  --state-noise-std 0.015 \
+  --cutout-prob 0.12 \
+  --kl-weight 1.0 \
+  --kl-warmup-epochs 6 \
+  --kl-free-bits 0.05 \
+  --horizon-decay 0.12 \
+  --ema-decay 0.990 \
+  --patience 12 \
+  --min-epochs 15 \
+  --epochs 35 \
   --log-every 1 \
   --viz-every 5 \
-  --save-every 5
-```
-
+  --save-every 5```
+</details>
 <details>
 <summary><b>📋 All training flags</b> (click to expand)</summary>
 
@@ -356,7 +346,7 @@ In a Kaggle notebook (**GPU T4/P100**):
 | `--val-every` | `1` | Run validation every N epochs |
 | `--log-every` | `5` | Print training log line every N epochs |
 | `--viz-every` | `10` | Save trajectory/curve plots every N epochs |
-| `--save-every` | `10` | Save resumable `last.pt` checkpoint every N epochs |[cite: 1]
+| `--save-every` | `10` | Save resumable `last.pt` checkpoint every N epochs |
 
 </details>
 
@@ -365,7 +355,7 @@ In a Kaggle notebook (**GPU T4/P100**):
 After training, download `cheap_arm_act.onnx` from Kaggle, place it at `src/vla_arm_nodes/models/cheap_arm_act.onnx`, then verify and launch:
 
 ```bash
-# Gates 3 & 5: verify ONNX metadata and p95 <= 30 ms, then launch the 25 Hz control loop
+# Gates 3 & 5: verify ONNX metadata and p95 <= 100 ms, then launch the 25 Hz control loop
 make deploy-check
 ```
 
@@ -380,6 +370,7 @@ Almost everything lives in **one file**: `src/vla_arm_nodes/config/robot_config.
 | Smartphone IP camera URL | `camera.source` | `make test-hw` |
 | Joint limits / home pose / step size / key map | `arm.joint_min`, `arm.joint_max`, `arm.home_pose`, `arm.max_step_per_tick`, `arm.key_map` (or run `make calib`) | `make test-hw` |
 | ACT action horizon | `control.chunk_size` (default `20`; e.g. `45` = 1.8 s at 25 Hz) | re-convert with `--overwrite`, **retrain**, `make test-policy` |
+| Actions executed per chunk (`n_action_steps`) | `control.exec_chunk_steps` (default `11`; tested range `5 < n < chunk_size`) | `make test-policy` (inference-time only, **no retrain**) |
 | ONNX location / provider | `control.model_path`, `control.device` | `make test-policy` |
 | ROS topic / dataset folders | `control.ros_topic`, `control.dataset_raw_dir`, `control.lerobot_dataset_dir` | `make collect` |
 
@@ -414,12 +405,12 @@ The state fed to the policy is the previous command, not a measurement. This is 
 ```mermaid
 flowchart LR
     A["SG90 speed<br/>600 deg/s"] --> B["Max motion per 40 ms tick<br/>= 24 deg (ceiling)"]
-    B --> C["Default max_step<br/>[10, 10, 10, 10] deg<br/>well below the ceiling"]
+    B --> C["Default max_step<br/>[10, 10, 10, 10] deg<br/>= 24 x safety factor 0.41666"]
     C --> D["Servo finishes before next tick<br/>command(t-1) ≈ actual position ✅"]
 ```
 
 * SG90 speed is about `60 deg / 0.1 s` (`600 deg/s`), i.e. up to `24 deg` per `40 ms` tick at 25 Hz.
-* The default per-tick limits `[10, 10, 10, 10]` deg are deliberately **well below the `24 deg` ceiling**, leaving margin for load and voltage sag.
+* The default per-tick limits `[10, 10, 10, 10]` deg equal `24 deg x velocity_safety_factor` (`0.41666`), i.e. deliberately **well below the `24 deg` ceiling**, leaving margin for load and voltage sag.
 * The **same limits** apply during teleoperation (data collection) and autonomous deployment, so recorded `action`/`state` pairs match what the policy can produce at run time.
 
 ### 2. Soft pads on the gripper jaws
@@ -437,7 +428,7 @@ It reduces the mismatch rather than removing it, so **keep the pads' thickness c
 > [!IMPORTANT]
 > **Values to tune after calibration.** The joint range, home pose and per-tick `max_step` in this README are **defaults for my arm**.
 >
-> Run `make calib` on your own arm and edit `robot_config.json` accordingly. Calibration saves the joint bounds, while `max_step` is yours to choose from the servo speed above (keep it below `servo_speed x tick_period`).
+> Run `make calib` on your own arm and edit `robot_config.json` accordingly. Calibration saves the joint bounds, while `max_step` is yours to choose from the servo speed above (keep it below `servo_speed x tick_period x velocity_safety_factor`).
 >
 > Do this **before** collecting data, so every episode is recorded under the final limits. These values are read by the host-side nodes; the Kaggle training script does not use them.
 
@@ -475,7 +466,7 @@ It reduces the mismatch rather than removing it, so **keep the pads' thickness c
 | :-- | :-- | :-- | :-- | :-- |
 | **Input 0** | `observation.images.main` | `float32` | `[B, 1, 3, 288, 352]` | RGB ImageNet `(x/255 - mean) / std` |
 | **Input 1** | `observation.state` | `float32` | `[B, 1, 4]` | `(deg - state_mean) / max(state_std, 1e-6)` |
-| **Output 0** | `action` | `float32` | `[B, 15, 4]` | `pred * action_std + action_mean` (deg) |
+| **Output 0** | `action` | `float32` | `[B, 20, 4]` | `pred * action_std + action_mean` (deg) |
 
 ---
 
@@ -485,7 +476,7 @@ It reduces the mismatch rather than removing it, so **keep the pads' thickness c
 | :-- | :-- | :-- | :-: |
 | **1 · Offline CI** | `ruff` + `mypy` + 4-tier `pytest`/`Hypothesis` 100% pass offline | `make dev-check` | ✅ **Passed** |
 | **2 · Bring-Up & Overfit-N** | Safe calibrated servo range; 3-episode overfit `ValMAE < 1.5 deg` | `make test-hw` · `make calib` · `make overfit` | ✅ **Passed** *(HIL / Sim)* |
-| **3 · Real-Time Latency** | Control loop `25.0 Hz` (`40.0 ms`); ONNX CPU `p95 <= 30.0 ms` | `make test-policy` | ✅ **Passed** *(`~25 ms` / `40 Hz`)* |
+| **3 · Real-Time Latency** | Control loop `25.0 Hz` (`40.0 ms`); ONNX CPU `p95 <= 100.0 ms` (async, delay-compensated) | `make test-policy` | ✅ **Passed** *(`~25 ms`)* |
 | **4 · Fail-Safe Resilience** | Safe `hold_position()` in `<= 500 ms` (MCU) / `<= 1200 ms` (Host) | Fault-injection suite & unplug test | ✅ **Passed** |
 | **5 · End-to-End Task** | Autonomous bottle-cap pick-and-place `>= 80%` (`>= 8/10` trials) | `make deploy-check` | ✅ **Passed** |
 
