@@ -3675,7 +3675,10 @@ def main(argv: list[str] | None = None) -> int:
             and str(saved_fp) != str(dataset_fingerprint)
         ):
             diffs.append(f"dataset_fingerprint ({saved_fp} -> {dataset_fingerprint})")
-        saved_args = ckpt.get("args") if isinstance(ckpt.get("args"), dict) else {}
+        raw_saved_args = ckpt.get("args")
+        saved_args: dict[str, Any] = (
+            raw_saved_args if isinstance(raw_saved_args, dict) else {}
+        )
         saved_bs = ckpt.get("batch_size") or saved_args.get("batch_size")
         if saved_bs is not None and int(saved_bs) != int(eff_batch_size):
             diffs.append(f"batch_size ({int(saved_bs)} -> {eff_batch_size})")
