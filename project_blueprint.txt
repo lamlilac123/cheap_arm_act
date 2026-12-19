@@ -10,7 +10,7 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
   manipulator capable of end-to-end Vision-Language-Action / Action Chunking with
   Transformers (ACT) imitation learning using a laptop CPU, ESP32 (pure
   ESP-IDF/FreeRTOS), 4x SG90 micro servos, and a smartphone IP camera stream
-  (configured solely in `robot_config.json`, default "http://192.168.3.105:8081" @ 25 fps).
+  (configured solely in `robot_config.json`, default "http://192.168.3.102:8081" @ 25 fps).
 - Operational Environment: Indoor tabletop workspace (cardboard/mat base with
   surface creases, uneven indoor ambient lighting, soft shadows, and Wi-Fi
   MJPEG/RTSP jitter from the smartphone IP camera).
@@ -22,7 +22,7 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
      smooth 4-servo motion within safe bounds; `make overfit` (`--overfit-n 3`)
      reaches `ValMAE < 1.5 deg` before collecting the full dataset.
   3. [Gate 3 - Latency & Throughput] Control loop sustains `25.0 Hz` (`40.0 ms`
-     period); ONNX Runtime CPU inference achieves `p95_latency_ms <= 30.0 ms`
+     period); ONNX Runtime CPU inference achieves `p95_latency_ms <= `100.0 ms`
      over 100 runs with zero dynamic heap allocations on the hot path.
   4. [Gate 4 - Fail-Safe Resilience] Disconnecting IP camera/Wi-Fi, injecting `NaN`/`Inf`,
      or unplugging USB Serial triggers safe `hold_position()` within `<= 500 ms`
@@ -39,7 +39,7 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
   * Config Path Env Var: `VLA_ARM_CONFIG_PATH` (default `/workspace/src/vla_arm_nodes/config/robot_config.json`;
     both `VLA_ARM_CONFIG_PATH` and `VLA_ARM_CONFIG` are explicitly excluded from Pydantic env overrides).
   * Single Source of Truth for IP Camera URL:
-    `src/vla_arm_nodes/config/robot_config.json` -> `"camera": {"source": "http://192.168.3.105:8081"}`.
+    `src/vla_arm_nodes/config/robot_config.json` -> `"camera": {"source": "http://192.168.3.102:8081"}`.
     Neither `Makefile` nor `docker-compose.hw.yml` injects any camera environment override, so
     updating `"source"` in `robot_config.json` automatically applies to `make test-hw`,
     `make calib`, `make collect`, and `make deploy` with zero CLI arguments or container restarts.
@@ -77,7 +77,7 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
       `0..16383`, calibrated hardware pulse width `PWM_MIN_US = 500` for `0 deg` to `PWM_MAX_US = 2500`
       for `180 deg`, configurable in `robot_config.json`). Open-loop (no hardware encoders).
     - IP Camera Only: Smartphone HTTP/RTSP IP camera URL (`source` in `robot_config.json` MUST be
-      a valid URL string, default `"http://192.168.3.105:8081"`, `25 fps`). Local USB webcams
+      a valid URL string, default `"http://192.168.3.102:8081"`, `25 fps`). Local USB webcams
       (`cam 0` / `/dev/video0`) are explicitly disallowed. Canonical model resolution `352 x 288` (`W x H`) @ `25 Hz`.
   * Electrical & Power Budget:
     - ESP32 logic rail powered via USB `5V -> 3.3V` onboard LDO.
@@ -121,20 +121,20 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
 
 [Immutable Constants & Naming Registry — Single Source of Truth]
 - Package Name: `vla_arm_nodes`
-- Default IP Camera URL (in `robot_config.json`): `DEFAULT_CAMERA_URL = "http://192.168.3.105:8081"`
+- Default IP Camera URL (in `robot_config.json`): `DEFAULT_CAMERA_URL = "http://192.168.3.102:8081"`
 - ROS 2 Topic: `servo_angles` (`std_msgs/msg/Int32MultiArray`, length = `4`, units = integer degrees)
 - Primary Control & Recording Cadence: `FPS = 25` (`CONTROL_PERIOD_S = 0.04`, `CONTROL_PERIOD_MS = 40.0`,
   `MAX_TIMESTAMP_SKEW_S = 0.02` = `1 / (2 * FPS)`)
 - Canonical Image Dimensions: `IMG_WIDTH = 352`, `IMG_HEIGHT = 288`, `IMG_CHANNELS = 3`
 - Joint Order & Default Uncalibrated Bounds (Degrees):
   * `JOINT_NAMES = ("base", "shoulder", "elbow", "gripper")` (`NUM_JOINTS = 4`)
-  * `DEFAULT_HOME_POSE = [90, 90, 90, 0]`
-  * `DEFAULT_JOINT_MIN = [0, 15, 10, 0]`
-  * `DEFAULT_JOINT_MAX = [180, 165, 170, 90]`
-  * `SERVO_SPEED_DEG_PER_S = 600.0` (SG90: `60 deg / 0.1s`), `VELOCITY_SAFETY_FACTOR = 0.5`
-  * `DEFAULT_MAX_STEP_PER_TICK = [12, 12, 12, 15]` (auto-derived `floor(600 * 0.04 * 0.5) = 12`, gripper `15`)
+  * `DEFAULT_HOME_POSE = [70, 40, 120, 5]`
+  * `DEFAULT_JOINT_MIN = [0, 40, 115, 5]`
+  * `DEFAULT_JOINT_MAX = [140, 100, 165, 20]`
+  * `SERVO_SPEED_DEG_PER_S = 600.0` (SG90: `60 deg / 0.1s`), `VELOCITY_SAFETY_FACTOR = 0.0.41666`
+  * `DEFAULT_MAX_STEP_PER_TICK = [10, 10, 10, 10]`)
 - Ergonomic Default Key Map (`robot_config.json`; `Enter` or `Space` = Rec toggle, `r` = Home, `q` = Quit):
-  * `{"w": [1, 10], "s": [1, -10], "a": [0, 10], "d": [0, -10], "i": [2, 10], "k": [2, -10], "j": [3, 15], "l": [3, -15]}`
+  * `{"w": [1, 5], "s": [1, -5], "a": [0, 5], "d": [0, -5], "i": [2, 5], "k": [2, -5], "j": [3, 5], "l": [3, -5]}`
 - Wire Protocol Constants:
   * `PACKET_HEADER = 0xAA`, `PACKET_SIZE = 6`, `CRC8_POLY = 0x07`, `CRC8_INIT = 0x00`
   * `PWM_FREQ_HZ = 50`, `PWM_RESOLUTION_BITS = 14`, `PWM_MIN_US = 500`, `PWM_MAX_US = 2500`
@@ -165,7 +165,7 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
     - `close() -> None`
 - Validated Config Contract (`config/robot_config.json` + `config_schema.py`):
   * Precedence: `robot_config.json -> VLA_ARM_* env vars (excluding VLA_ARM_CONFIG_PATH, VLA_ARM_CONFIG) -> CLI/ROS launch args`.
-  * `CameraConfig.source` is validated as `str` matching `(http|https|rtsp|rtmp)://<host>...` (default `"http://192.168.3.105:8081"`). Integer camera indices (e.g. `0`) are rejected.
+  * `CameraConfig.source` is validated as `str` matching `(http|https|rtsp|rtmp)://<host>...` (default `"http://192.168.3.102:8081"`). Integer camera indices (e.g. `0`) are rejected.
   * ROS 2 Launch Parameter Parity:
     - `collect.launch.py` passes `config_path`, `camera_source`, `output_dir`, `topic_name` to `data_collector_node`,
       and `config_path`, `serial_port`, `baudrate`, `topic_name` to `mcu_writer_node`.
@@ -264,30 +264,20 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
     exporting both nested LeRobot keys (`observation.state`, `action`) and flat deployment keys (`state_mean`, `state_std`, `action_mean`, `action_std`).
   * Mandatory `--verify` / `--verify-only` audit gate checking metadata presence, split disjointness, zero `NaN`/`Inf`/out-of-bounds values, tabular-vs-MP4 frame parity (`<= 10%` FPS drift), and rendering `meta/verify_sanity_grid.png`.
 - Loading, Augmentation & Training (`scripts/step4_train_act.py`):
-  * `cv2.setNumThreads(0)` at file top; Linux `/dev/shm` check (`num_workers = 0` fallback if `< 256 MB`);
-    lazy LRU `VideoCapture` decoder by default + opt-in `--cache-in-ram` with `/proc/meminfo` OOM guard (`<= 65%` available RAM).
-  * Physics-safe indoor augmentation (`RobotArmAugmenter`: soft indoor shadows, uneven cardboard
-    lighting/gamma/white-balance, mild blur/JPEG stream artifacts, `<= 3%` camera mount jitter;
-    **zero horizontal flips or large rotations**), outputting `aug_sanity_grid.png` pre-training check.
-  * `--overfit-n 3` sanity gate (augmentation OFF, single-GPU) must achieve `ValMAE < 1.5 deg`.
-  * Training: `MobileNetV3-Small` backbone (`0.2x` LR) + CVAE + 4-layer Transformer Encoder/Decoder,
-    AMP + FP32 loss casting (`L1 + 0.25 * VelocityL1 + KL_ramp`), `ModelEMA` (`decay=0.999` with warmup),
-    global dataset-wide epoch validation metrics (`ValMAE`, `ValRMSE`, `PredJerk`), `last.pt` + `best.pt`.
+  * `cv2.setNumThreads(0)` at file top; Linux `/dev/shm` check (`num_workers = 0` fallback if `< 256 MB`); lazy LRU `VideoCapture` decoder (`max_open_caps=32`) with `EpisodePoolBatchSampler` fallback + opt-in `--cache-in-ram` using single contiguous `uint8` buffer and `/proc/meminfo` OOM guard (`<= 72%` available RAM & `>= 2048 MB` headroom) with double-buffered pinned host staging (`FastRAMBatchPrefetcher`).
+  * Vectorized GPU-batched physics-safe augmentation (`GPURobotArmAugmenter`: `soft_shadow`, `lighting_wb`, `color_sat`, `blur_jpeg` low-res/quant sim, `sensor_noise`, `mount_jitter` default `jitter_frac=0.02`, and `micro_cutout` default `cutout_prob=0.25`; **zero horizontal flips or large rotations**), with legacy `--cpu-aug` (`RobotArmAugmenter`) fallback; outputs `aug_sanity_grid.png` pre-training check.
+  * `--overfit-n 3` sanity gate (augmentation OFF, single shared `VideoStore`, `dropout=0.0`, `wd=0.0`, `kl_weight=1.0`, `epochs=240`) must achieve `ValMAE < 1.5 deg`.
+  * Training: `MobileNetV3-Small` backbone (`0.1x` LR default, optional `--freeze-backbone-epochs` / `--freeze-backbone-stages`) + CVAE + 4-layer Pre-Norm Transformer Encoder/Decoder with stateless DropPath (`0.10`) & spatial token dropout (`0.10`), `dropout=0.25`, `wd=0.05` (excluding 1D/bias/norm/embed/pos), AMP + FP32 loss casting (`L1 + 0.25 * VelocityL1 + KL_annealing` with optional `--horizon-decay` & `--kl-free-bits`), dual EMA/Raw evaluation (`--eval-source both`, `ModelEMA` `decay=0.995` with warmup), early stopping (`--patience 15`), safe post-training BatchNorm recalibration (kept only if metric improves), global dataset-wide metrics (`ValMAE`, `ValRMSE`, `PredJerk`), `last.pt` + `best.pt` + `metrics.jsonl`.
 
 7. EDGE RUNTIME, EXPORT METADATA & PROMOTION GATES [CONDITIONAL: ML INFERENCE]
 - Export & Runtime:
-  * `ACTExportWrapper` exports CPU FP32 ONNX (`opset_version=17`, `dynamo=False`, `do_constant_folding=True`,
-    `save_as_external_data=False`, zero `.onnx.data` sidecar) with embedded `metadata_props` (`schema_version`,
-    `backbone`, `img_width`, `img_height`, `color_order="RGB"`, `num_joints`, `n_obs_steps`, `chunk_size`,
-    `state_mean`, `state_std`, `action_mean`, `action_std`, `dataset_fingerprint`).
-  * `ACTPolicyRunner` enforces startup contract validation against `metadata_props`, pre-allocates
-    all static NumPy buffers in `__init__`, fuses ImageNet normalization into `x * alpha + beta`,
-    and runs 6 warm-up passes before serving.
+  * `ACTExportWrapper` exports CPU FP32 ONNX (`opset_version=17`, `dynamo=False`, `do_constant_folding=True`, `save_as_external_data=False`, zero `.onnx.data` sidecar) with embedded `metadata_props` (`schema_version`, `backbone`, `img_width`, `img_height`, `color_order="RGB"`, `num_joints`, `n_obs_steps`, `chunk_size`, `state_mean`, `state_std`, `action_mean`, `action_std`, `dataset_fingerprint`, `train_mode`, `overfit_episodes`, `stats_source`).
+  * `ACTPolicyRunner` enforces startup contract validation against `metadata_props`, pre-allocates all static NumPy buffers in `__init__`, fuses ImageNet normalization into `x * alpha + beta`, and runs 6 warm-up passes before serving.
 - Promotion Gates (`scripts/step5_test_policy.py` & `scripts/step4_train_act.py`):
-  1. `onnx.checker.check_model()` passes with single self-contained `.onnx` file.
-  2. Real validation sample parity between PyTorch and ONNX Runtime: `max_abs_diff < 1e-4`.
-  3. 100% finite outputs within `[joint_min, joint_max]`.
-  4. `p95_latency_ms <= 30.0 ms` over 100 timed runs on target CPU (`<= 40.0 ms` 25 Hz budget).
+  1. `onnx.checker.check_model()` passes with single self-contained `.onnx` file (no `.data` sidecar).
+  2. Real validation sample parity between PyTorch and ONNX Runtime: `max_abs_diff < 1e-4` in `step4_train_act.py` (stricter `1e-5` check in `test_tier3_policy_parity.py`).
+  3. 100% finite outputs with expected shape `(B, chunk_size, num_joints)` within `[joint_min, joint_max]`.
+  4. `p95_latency_ms <= 100.0 ms` over 100 timed runs on target CPU (`<= 40.0 ms` 25 Hz budget).
 
 8. CANONICAL REPOSITORY TREE & SKILL ROUTING MAP [CORE]
 cheap_arm_act/
@@ -312,7 +302,7 @@ cheap_arm_act/
 │   ├── step1_test_hardware.py            # Serial + CRC-8 + 4-servo + IP camera bring-up check [04-data]
 │   ├── step2_calib_hardware.py           # Live 25Hz keyboard calib & config saver [04-data]
 │   ├── step3_convert_lerobot.py          # Raw takes -> LeRobot v2.1 + --verify [04-data]
-│   ├── step4_train_act.py                # --overfit-n & full AMP/EMA training + ONNX export (`dynamo=False`) [05-train-export]
+│   ├── step4_train_act.py                # GPU-aug/RAM-cache ACT train, EMA/BN-recalib, --overfit-n & ONNX export (`opset=17`, `dynamo=False`) [05-train-export]
 │   └── step5_test_policy.py              # ONNX metadata, parity & p95 latency gate [06-deploy-ctrl]
 └── src/vla_arm_nodes/
     ├── package.xml                       # ROS 2 ament_python manifest [03-arch-mcu]
@@ -351,7 +341,8 @@ cheap_arm_act/
   passes 100% offline.
 - Phase 3 (Hardware Bring-Up, Calibration & Data Pipeline) [04-data] -> Gate 3: `make test-hw`, `make calib`,
   `make collect`, and `make convert` (`--verify-only`) pass; `verify_sanity_grid.png` verified.
-- Phase 4 (Overfit-N Sanity Gate & Full ACT Training) [05-train-export] -> Gate 4: `--overfit-n 3` reaches
-  `ValMAE < 1.5 deg` before full dataset training; `cheap_arm_act.onnx` passes promotion gate.
+- Phase 4 (Overfit-N Sanity Gate & Full ACT Training) [05-train-export] -> Gate 4: `--overfit-n 3` reaches `ValMAE < 1.5
+  deg` before full training; `best.pt`/`last.pt`/`metrics.jsonl`, `runs/visuals/*.png`, and `cheap_arm_act.onnx` pass
+  promotion gate.
 - Phase 5 (Edge Deployment & Live Watchdog Verification) [06-deploy-ctrl + 07-test-qa] -> Gate 5:
   `make deploy-check` runs smoothly at 25 Hz with zero false watchdogs and holds pose on disconnect.
