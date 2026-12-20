@@ -237,6 +237,7 @@ make calib
 # Record >= 12-15 bottle-cap pick-and-place episodes @ 25 Hz into dataset_raw/
 make collect
 ```
+
 <br>
 
 Using auto-recommended values before convert (max_idle_run, exec_chunk_steps, chunk_size)
@@ -244,11 +245,13 @@ Using auto-recommended values before convert (max_idle_run, exec_chunk_steps, ch
 ```bash
 (cd scripts/ && python step3_0_analyze_raw_data.py)
 ```
+
 After that, open Makefile to change (max-idle-run) value at (make convert-trim) line following to the recommendation
 Then, open (src/vla_arm_nodes/config/robot_config.json) to change chunk_size following to the recommendation
 <br>
 <br>
 After adjusting max-idle-run and chunk_size values, we need to convert dataset_raw into lerobot_dataset 
+
 ```bash
 # Convert to LeRobot v2.1 (Parquet + MP4 + train-only stats) and verify, remove same frames (max 3 same frame)
 make convert-trim
@@ -288,46 +291,21 @@ In a Kaggle notebook (**GPU T4/P100**):
 
 **Sanity gate first** (3 episodes; augmentation, dropout, weight decay, early stopping are turned off, target `ValMAE < 1.5`)
 <details>
-<summary><b>👉 Overfit-n training command (click to expand)<b></summary>
+<summary><b>👉 Overfit-n training command (click to expand)</b>b></summary>
     
 ```bash
-!python3 //kaggle/input/step4_train_act.py \
-  --dataset-dir /kaggle/input/datasets/lerobot_dataset \
-  --output-dir /kaggle/working/act_outputs \
-  --onnx-out /kaggle/working/cheap_arm_act.onnx \
-  --visuals-dir /kaggle/working/runs/visuals \
-  --cache-in-ram \
-  --overfit-n 3 \
-  --epochs 55 \
-  --batch-size 64 \
-  --lr 2e-4 \
-  --backbone-lr-scale 0.1 \
-  --warmup-frac 0.05 \
-  --freeze-backbone-epochs 3 \
-  --train-stride 1 \
-  --dropout 0.20 \
-  --token-dropout 0.08 \
-  --drop-path 0.08 \
-  --weight-decay 0.03 \
-  --state-noise-std 0.03 \
-  --jitter-frac 0.01 \
-  --cutout-prob 0.20 \
-  --kl-weight 1.0 \
-  --kl-warmup-epochs 12 \
-  --kl-free-bits 0.02 \
-  --horizon-decay 0.05 \
-  --vel-weight 0.05 \
-  --near-k 11 \
-  --best-metric val_mae_near \
-  --ema-decay 0.995 \
-  --eval-source both \
-  --patience 15 \
-  --min-epochs 18 \
-  --val-every 1 \
-  --log-every 1 \
-  --viz-every 5 \
-  --save-every 5 \
-  --seed 42
+SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đổi thành đường dẫn đến script train của bạn
+DATASET_DIR="/kaggle/input/datasets/lerobot_dataset"      # đổi thành đường dẫn đến lerobot_dataset của bạn
+OVERFIT_N=3                                               # số episode dùng để test overfit (vd: 3)
+
+python3 "$SCRIPT_PATH" \
+  --dataset-dir "$DATASET_DIR" \
+  --output-dir /kaggle/working/act_outputs_overfit \
+  --visuals-dir /kaggle/working/runs/visuals_overfit \
+  --onnx-out /kaggle/working/cheap_arm_act_overfit.onnx \
+  --overfit-n "$OVERFIT_N" \
+  --epochs 120 \
+  --cache-in-ram
 ```
 </details>
 
@@ -335,22 +313,22 @@ In a Kaggle notebook (**GPU T4/P100**):
 
 **Then the full training run**
 <details>
-<summary><b>👉 Full dataset training command (click to expand)<b></summary>
+<summary><b>👉 Full dataset training command (click to expand)</b>b></summary>
     
 ```bash
-!python3 /kaggle/input/step4_train_act.py \
-  --dataset-dir /kaggle/input/datasets/lerobot_dataset \
+SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đổi thành đường dẫn đến script train của bạn
+DATASET_DIR="/kaggle/input/datasets/lerobot_dataset"      # đổi thành đường dẫn đến lerobot_dataset của bạn
+NEAR_K=11                                                 # đổi thành giá trị exec_chunk_steps được gợi ý
+
+!python3 "$SCRIPT_PATH" \
+  --dataset-dir "$DATASET_DIR" \
   --output-dir /kaggle/working/act_outputs \
   --onnx-out /kaggle/working/cheap_arm_act.onnx \
   --visuals-dir /kaggle/working/runs/visuals \
   --cache-in-ram \
   --epochs 55 \
   --batch-size 64 \
-  --lr 2e-4 \
-  --backbone-lr-scale 0.1 \
-  --warmup-frac 0.05 \
   --freeze-backbone-epochs 3 \
-  --train-stride 1 \
   --dropout 0.20 \
   --token-dropout 0.08 \
   --drop-path 0.08 \
@@ -363,18 +341,13 @@ In a Kaggle notebook (**GPU T4/P100**):
   --kl-free-bits 0.02 \
   --horizon-decay 0.05 \
   --vel-weight 0.05 \
-  --near-k 11 \
+  --near-k "$NEAR_K" \
   --best-metric val_mae_near \
-  --ema-decay 0.995 \
-  --eval-source both \
-  --patience 15 \
   --min-epochs 18 \
-  --val-every 1 \
   --log-every 1 \
   --viz-every 5 \
-  --save-every 5 \
-  --seed 42
-  ```
+  --save-every 5
+```
   
 </details>
 <br>
@@ -388,7 +361,7 @@ In a Kaggle notebook (**GPU T4/P100**):
 | `--dataset-dir` | Required | `.../trim4-full/lerobot_dataset` | Path to converted LeRobot dataset directory |
 | `--output-dir` | Required | `/kaggle/working/act_outputs_trim4_34k` | Output folder for checkpoints, stats, and logs |
 | `--onnx-out` | Required | `/kaggle/working/cheap_arm_act_trim4_34k.onnx` | Output path for exported ONNX model |
-| `--visuals-dir` | `runs/visuals` | `/kaggle/working/runs/visuals_trim4_34k` | Output folder for learning curves and trajectory plots 
+| `--visuals-dir` | `runs/visuals` | `/kaggle/working/runs/visuals_trim4_34k` | Output folder for learning curves and trajectory plots |
 | `--cache-in-ram` | `False` | `True` | Preload all frames into a single contiguous `uint8` RAM buffer |
 | `--epochs` | Required | `55` | Total number of training epochs |
 | `--batch-size` | Auto (`16` overfit / `64` or `32` full) | `64` | Mini-batch size (auto-selected from VRAM in full mode) |
