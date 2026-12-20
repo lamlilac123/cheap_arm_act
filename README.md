@@ -263,6 +263,8 @@ make convert-trim
 
 ### 4️⃣ Overfit sanity gate, training & deployment
 
+## 💻 Local Training 
+
 ```bash
 # Gate 2: overfit 3 fixed episodes (must reach ValMAE < 1.5 deg)
 make overfit
@@ -273,7 +275,7 @@ make train
 
 ---
 
-## ☁️ Training on Kaggle
+## ☁️ Training on Kaggle (Recommended)
 
 In a Kaggle notebook (**GPU T4/P100**):
 
@@ -283,7 +285,7 @@ In a Kaggle notebook (**GPU T4/P100**):
 
 > `--config` is optional on Kaggle. Without it, the script falls back to values read from the dataset's `meta/info.json` (image size, joints, `fps`, `chunk_size`, `n_obs_steps`).
 
-**Install extras**
+**Install extras** *(create a new cell and run the following command first)*:
 
 ```bash
 !pip install onnxruntime onnxscript 
