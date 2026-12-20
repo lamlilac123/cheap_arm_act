@@ -246,10 +246,11 @@ Using auto-recommended values before convert (max_idle_run, exec_chunk_steps, ch
 (cd scripts/ && python step3_0_analyze_raw_data.py)
 ```
 
-After that, open Makefile to change (max-idle-run) value at (make convert-trim) line following to the recommendation
-Then, open (src/vla_arm_nodes/config/robot_config.json) to change chunk_size following to the recommendation
+After that, open (src/vla_arm_nodes/config/robot_config.json) to change chunk_size and max_idle_run following to the recommendation
+
 <br>
 <br>
+
 After adjusting max-idle-run and chunk_size values, we need to convert dataset_raw into lerobot_dataset 
 
 ```bash
