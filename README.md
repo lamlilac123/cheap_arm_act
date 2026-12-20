@@ -243,7 +243,7 @@ make collect
 Using auto-recommended values before convert (max_idle_run, exec_chunk_steps, chunk_size)
 
 ```bash
-(cd scripts/ && python step3_0_analyze_raw_data.py)
+make recommend
 ```
 
 After that, open (src/vla_arm_nodes/config/robot_config.json) to change chunk_size and max_idle_run following to the recommendation
