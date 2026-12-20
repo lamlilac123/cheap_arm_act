@@ -1,7 +1,7 @@
 ================================================================================
 MASTER SYSTEM BLUEPRINT: cheap_arm_act (vla_arm_nodes)
 Archetype: 5 - Physical AI / Robotics (Low-Cost 4-DOF VLA/ACT Robot Arm)
-Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & BOM <$15)
+Version: 3.4 | Status: LOCKED FOR IMPLEMENTATION (SYNCED: step3_0 + README + step4_v2)
 ================================================================================
 
 1. PROJECT SCOPE & MEASURABLE ACCEPTANCE CRITERIA [CORE]
@@ -103,8 +103,9 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
                                                                                        v
                                                                       [ESP32 Core 1 LEDC PWM -> 4x SG90]
 
-  (B) Training & Export (`make convert` -> `step4_train_act.py`):
-      [dataset_raw/] -> [step3_convert_lerobot.py --verify] -> [lerobot_dataset/ (Parquet+MP4+train-only stats)]
+  (B) Raw Analysis, Training & Export (`step3_0_analyze_raw_data.py` -> `make convert-trim` -> `step4_train_act.py`):
+      [dataset_raw/] -> [step3_0_analyze_raw_data.py (recommend max_idle_run, exec_chunk_steps, chunk_size)]
+      -> [step3_convert_lerobot.py --verify] -> [lerobot_dataset/ (Parquet+MP4+train-only stats)]
       -> [ACTPolicy (MobileNetV3-Small + CVAE + Transformer, AMP+EMA)] -> [cheap_arm_act.onnx (dynamo=False, embedded stats)]
 
   (C) Autonomous Edge Deployment (`make deploy` -> `deploy.launch.py`):
@@ -137,9 +138,8 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
 - Ergonomic Default Key Map (`robot_config.json`; `Enter` or `Space` = Rec toggle, `r` = Home, `q` = Quit):
   * `{"w": [1, 5], "s": [1, -5], "a": [0, 5], "d": [0, -5], "i": [2, 5], "k": [2, -5], "j": [3, 5], "l": [3, -5]}`
 - ACT Chunking (`control` in `robot_config.json`):
-  * `chunk_size = 20` (model horizon, baked into the ONNX; changing it requires re-convert + retrain)
-  * `exec_chunk_steps = 11` (a.k.a. `n_action_steps`: number of actions executed from each predicted chunk;
-    inference-time only, no retrain; user-chosen, tested range `5 < exec_chunk_steps < chunk_size`)
+  * `chunk_size = 20` (default SSOT; tune via `step3_0_analyze_raw_data.py`, e.g., current run uses `18`; baked into ONNX — changing requires re-convert + retrain)
+  * `exec_chunk_steps = 11` (a.k.a. `n_action_steps`, default SSOT; tune via `step3_0_analyze_raw_data.py`, e.g., current run uses `13`; inference-time only, no retrain; range `5 < exec_chunk_steps < chunk_size`)
 - Wire Protocol Constants:
   * `PACKET_HEADER = 0xAA`, `PACKET_SIZE = 6`, `CRC8_POLY = 0x07`, `CRC8_INIT = 0x00`
   * `PWM_FREQ_HZ = 50`, `PWM_RESOLUTION_BITS = 14`, `PWM_MIN_US = 500`, `PWM_MAX_US = 2500`
@@ -214,7 +214,7 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
   * Input 0 (`"observation.images.main"`): `float32`, shape `[B, 1, 3, 288, 352]`, `RGB` channel order,
     normalized via `(uint8 / 255.0 - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225]`.
   * Input 1 (`"observation.state"`): `float32`, shape `[B, 1, 4]`, normalized via `(state_deg - state_mean) / max(state_std, 1e-6)`.
-  * Output 0 (`"action"`): `float32`, shape `[B, 20, 4]`, denormalized via `pred * action_std + action_mean` (degrees).
+  * Output 0 (`"action"`): `float32`, shape `[B, chunk_size, 4]`, denormalized via `pred * action_std + action_mean` (degrees).
 
 5. CONCURRENCY, OBSERVABILITY & DUAL-SIDE SAFETY SPEC [CORE]
 - Concurrency Topology:
@@ -228,7 +228,7 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
     rejects non-finite (`NaN`/`Inf`) outputs, and publishes immutable `InferenceResult` to `Queue(maxsize=1)`.
   * `ControlLoop`: Monotonic `25 Hz` (`0.04s`) timer using `time.perf_counter()` (no catch-up bursts).
     Uses `result.select_action_index(now, 0.04)` (`cursor = min(max(0, int((now - obs_timestamp) // 0.04)), exec_chunk_steps - 1)`)
-    to compensate for inference latency (~`22 ms`), applies `ArmController.step_to_target()`, and sends periodic `150 ms` heartbeats.
+    to compensate for inference latency (~`25 ms`), applies `ArmController.step_to_target()`, and sends periodic `150 ms` heartbeats.
 - Dual-Side Watchdogs:
   * Startup Grace Period (`3.0s`): Waits cleanly for initial camera frame and first ONNX chunk without
     emitting false startup watchdog warnings.
@@ -247,6 +247,11 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
     reading `camera.source` directly from `src/vla_arm_nodes/config/robot_config.json`.
   * `step2_calib_hardware.py`: Live `25 Hz` keyboard tuning of `home_pose`, `joint_min`, `joint_max`,
     and `max_step_per_tick`, validated through `load_config` before saving `robot_config.json`.
+- Raw Dataset Analysis (`scripts/step3_0_analyze_raw_data.py`):
+  * Reads `robot_config.json` (`arm.num_joints`, `arm.joint_names`, `arm.joint_min`, `arm.fps`, `arm.key_map`, `arm.max_step_per_tick`, `control.dataset_raw_dir`).
+  * Scans `dataset_raw/**/meta.csv` to compute episode length stats, `ALL_IDLE_RUNS`, `GRIPPER_HOLD_IDLE_RUNS`, and `MOVING_DELTA_ACTION` (including frames exceeding `max_step_per_tick`).
+  * Recommends `max_idle_run` (clamped `[3, 6]`), `chunk_size` (clamped `[max(12, idle+6), 24]` from p99), and `exec_chunk_steps` (~60% of `chunk_size`) enforcing the invariant `chunk_size > exec_chunk_steps > max_idle_run`.
+  * Recommended workflow: update `max-idle-run` in `Makefile` (`make convert-trim`) and `chunk_size` in `src/vla_arm_nodes/config/robot_config.json` before running `make convert-trim`.
 - Ingestion & Lineage (`data_collector_node.py` -> `scripts/step3_convert_lerobot.py`):
   * Controlling TTY capture on Linux: open `/dev/tty` (`os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)`)
     first with fallback to `sys.stdin` so keyboard input and interactive `[y/N]` + `mode` prompts work
@@ -258,9 +263,9 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
     `dataset_raw/take_XXX/{images/frame_XXXXXX.jpg, meta.csv, mode.txt, take_meta.json}`.
   * Incremental conversion via `meta/processed_takes.json` (`--overwrite` required to rebuild from scratch),
     idle boundary trimming (`trim_idle_boundaries`: drop stationary start/end dead-zones where `||delta_state|| < eps`
-    and `||delta_action|| < eps`), rejecting episodes shorter than `chunk_size + n_obs_steps = 21` frames (`0.84 s`),
+    and `||delta_action|| < eps`, plus interior idle run capping via `make convert-trim` / `max_idle_run`), rejecting episodes shorter than `chunk_size + n_obs_steps` frames,
     streaming MP4 encoding per episode (zero full-dataset RAM load), and writing SHA-256 `dataset_fingerprint` in `meta/manifest.json`.
-- Anti-Leakage Split & Stats (`n_obs_steps = 1`, `chunk_size = 20`):
+- Anti-Leakage Split & Stats (`n_obs_steps = 1`, `chunk_size` from `robot_config.json`):
   * Stratified split by task `mode` strictly at complete `episode_index` granularity (`meta/splits.json`):
     - `80% train / 10% val / 10% test` when total valid episodes `N >= 10` (guaranteeing `>= 1` val and `>= 1` test episode).
     - Graceful fallback to `80% train / 20% val` (`test = []`) when `N < 10` (e.g., 3–5 episode `--overfit-n 3` pilot runs).
@@ -268,11 +273,11 @@ Version: 3.3 | Status: LOCKED FOR IMPLEMENTATION (SSOT SYNCED: PWM 500-2500US & 
   * `meta/stats.json` computed **exclusively** on `train` episodes (`"computed_on": "train_only"`, clamping `std >= 1e-6`),
     exporting both nested LeRobot keys (`observation.state`, `action`) and flat deployment keys (`state_mean`, `state_std`, `action_mean`, `action_std`).
   * Mandatory `--verify` / `--verify-only` audit gate checking metadata presence, split disjointness, zero `NaN`/`Inf`/out-of-bounds values, tabular-vs-MP4 frame parity (`<= 10%` FPS drift), and rendering `meta/verify_sanity_grid.png`.
-- Loading, Augmentation & Training (`scripts/step4_train_act.py`):
+- Loading, Augmentation & Training (`scripts/step4_train_act.py`, v2 upgrades):
   * `cv2.setNumThreads(0)` at file top; Linux `/dev/shm` check (`num_workers = 0` fallback if `< 256 MB`); lazy LRU `VideoCapture` decoder (`max_open_caps=32`) with `EpisodePoolBatchSampler` fallback + opt-in `--cache-in-ram` using single contiguous `uint8` buffer and `/proc/meminfo` OOM guard (`<= 72%` available RAM & `>= 2048 MB` headroom) with double-buffered pinned host staging (`FastRAMBatchPrefetcher`).
-  * Vectorized GPU-batched physics-safe augmentation (`GPURobotArmAugmenter`: `soft_shadow`, `lighting_wb`, `color_sat`, `blur_jpeg` low-res/quant sim, `sensor_noise`, `mount_jitter` default `jitter_frac=0.02`, and `micro_cutout` default `cutout_prob=0.25`; **zero horizontal flips or large rotations**), with legacy `--cpu-aug` (`RobotArmAugmenter`) fallback; outputs `aug_sanity_grid.png` pre-training check.
+  * Vectorized GPU-batched physics-safe augmentation (`GPURobotArmAugmenter`, zero per-batch `.any()` CUDA sync stalls): `soft_shadow`, `lighting_wb`, `color_sat`, `blur_jpeg` low-res/quant sim, `sensor_noise`, `mount_jitter` (default `jitter_frac=0.02`), and `micro_cutout` (default `cutout_prob=0.25`); **zero horizontal flips or large rotations**, with legacy `--cpu-aug` (`RobotArmAugmenter`) fallback; outputs `aug_sanity_grid.png` pre-training check.
   * `--overfit-n 3` sanity gate (augmentation OFF, single shared `VideoStore`, `dropout=0.0`, `wd=0.0`, `kl_weight=1.0`, `epochs=240`) must achieve `ValMAE < 1.5 deg`.
-  * Training: `MobileNetV3-Small` backbone (`0.1x` LR default, optional `--freeze-backbone-epochs` / `--freeze-backbone-stages`) + CVAE + 4-layer Pre-Norm Transformer Encoder/Decoder with stateless DropPath (`0.10`) & spatial token dropout (`0.10`), `dropout=0.25`, `wd=0.05` (excluding 1D/bias/norm/embed/pos), AMP + FP32 loss casting (`L1 + 0.25 * VelocityL1 + KL_annealing` with optional `--horizon-decay` & `--kl-free-bits`), dual EMA/Raw evaluation (`--eval-source both`, `ModelEMA` `decay=0.995` with warmup), early stopping (`--patience 15`), safe post-training BatchNorm recalibration (kept only if metric improves), global dataset-wide metrics (`ValMAE`, `ValRMSE`, `PredJerk`), `last.pt` + `best.pt` + `metrics.jsonl`.
+  * Training: `MobileNetV3-Small` backbone (`0.1x` LR default, optional `--freeze-backbone-epochs` / `--freeze-backbone-stages`) + CVAE + 4-layer Pre-Norm Transformer Encoder/Decoder with stateless DropPath (`0.10`) & spatial token dropout (`0.10`), `dropout=0.25`, `wd=0.05` (excluding 1D/bias/norm/embed/pos), AMP + FP32 loss casting (`compute_act_loss_detailed`: unweighted `train_l1` + `--vel-weight` VelocityL1 + KL annealing with optional `--horizon-decay` & `--kl-free-bits`, unclamped `train_kl_raw`), dual EMA/Raw evaluation (`--eval-source both`, `ModelEMA` `decay=0.995` with warmup), `--best-metric` (including `val_mae_near` with `--near-k`), early stopping (`--patience 15`), safe post-training BatchNorm recalibration (kept only if metric improves), global dataset-wide metrics (`ValMAE`, `ValRMSE`, `PredJerk`), fail-fast `--resume` (auto-detects `last.pt` 0-idx vs `best.pt` 1-idx, syncs `best.pt` & deduplicated `metrics.jsonl`, supports `--extra-epochs`, `--reset-optimizer`, `--reset-lr`, `--warmup-frac`, `--reset-patience`), `last.pt` + `best.pt` + `metrics.jsonl` (with `epoch_time_s`).
 
 7. EDGE RUNTIME, EXPORT METADATA & PROMOTION GATES [CONDITIONAL: ML INFERENCE]
 - Export & Runtime:
@@ -306,8 +311,9 @@ cheap_arm_act/
 ├── scripts/
 │   ├── step1_test_hardware.py            # Serial + CRC-8 + 4-servo + IP camera bring-up check [04-data]
 │   ├── step2_calib_hardware.py           # Live 25Hz keyboard calib & config saver [04-data]
+│   ├── step3_0_analyze_raw_data.py       # Analyze raw idle runs & recommend max_idle_run / exec_chunk_steps / chunk_size [04-data]
 │   ├── step3_convert_lerobot.py          # Raw takes -> LeRobot v2.1 + --verify [04-data]
-│   ├── step4_train_act.py                # GPU-aug/RAM-cache ACT train, EMA/BN-recalib, --overfit-n & ONNX export (`opset=17`, `dynamo=False`) [05-train-export]
+│   ├── step4_train_act.py                # GPU-aug/RAM-cache ACT train (v2), safe --resume, EMA/BN-recalib, --overfit-n & ONNX export (`opset=17`, `dynamo=False`) [05-train-export]
 │   └── step5_test_policy.py              # ONNX metadata, parity & p95 latency gate [06-deploy-ctrl]
 └── src/vla_arm_nodes/
     ├── package.xml                       # ROS 2 ament_python manifest [03-arch-mcu]
@@ -345,7 +351,7 @@ cheap_arm_act/
 - Phase 2 (ROS 2 Nodes, Launch & 4-Tier Offline Tests) [03-arch-mcu + 07-test-qa] -> Gate 2: `make dev-check`
   passes 100% offline.
 - Phase 3 (Hardware Bring-Up, Calibration & Data Pipeline) [04-data] -> Gate 3: `make test-hw`, `make calib`,
-  `make collect`, and `make convert` (`--verify-only`) pass; `verify_sanity_grid.png` verified.
+  `make collect`, `step3_0_analyze_raw_data.py`, and `make convert-trim` (`--verify-only`) pass; `verify_sanity_grid.png` verified.
 - Phase 4 (Overfit-N Sanity Gate & Full ACT Training) [05-train-export] -> Gate 4: `--overfit-n 3` reaches `ValMAE < 1.5
   deg` before full training; `best.pt`/`last.pt`/`metrics.jsonl`, `runs/visuals/*.png`, and `cheap_arm_act.onnx` pass
   promotion gate.
