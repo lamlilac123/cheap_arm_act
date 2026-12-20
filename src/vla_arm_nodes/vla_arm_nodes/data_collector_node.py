@@ -398,7 +398,8 @@ class DataCollectorNode(Node):
 
         print(
             f"\n[REC ●] Recording started -> {staging_dir} "
-            "(Press Enter or Space to STOP)",
+            "(Press Enter or Space to STOP)\n"
+            "[INFO] Key 'r' (Return to Home) is DISABLED while recording.\n",
             flush=True,
         )
 
@@ -430,16 +431,15 @@ class DataCollectorNode(Node):
             flush=True,
         )
         print(
-            f"[REC ■] Stopped | Duration: {elapsed_s:.2f}s | "
-            f"Saved frames: {written} | Actual FPS: {actual_fps:.2f} | "
-            f"Dropped frames: {dropped} | Skew flags: {self._skew_warnings}",
+            f"[DISCARDED] Removed empty/aborted take -> {writer.staging_dir}",
             flush=True,
         )
 
         if written == 0:
             shutil.rmtree(writer.staging_dir, ignore_errors=True)
             print(
-                "[DISCARDED] Zero valid frames captured; staging folder removed.",
+                "[DISCARDED] Zero valid frames captured; staging folder removed.\n"
+                "[INFO] Key 'r' (Return to Home) is ENABLED again.\n",
                 flush=True,
             )
             return
@@ -453,7 +453,11 @@ class DataCollectorNode(Node):
         )
         if save_ans not in {"y", "yes"}:
             shutil.rmtree(writer.staging_dir, ignore_errors=True)
-            print("[DISCARDED] Take deleted from _staging.", flush=True)
+            print(
+                "[DISCARDED] Take deleted from _staging.\n"
+                "[INFO] Key 'r' (Return to Home) is ENABLED again.\n",
+                flush=True,
+            )
             return
 
         print(
@@ -525,7 +529,8 @@ class DataCollectorNode(Node):
         shutil.move(str(writer.staging_dir), str(dest_dir))
         print(
             f"[COMMITTED] Promoted take atomically -> {dest_dir} "
-            f"(category={category!r}, mode={mode_label!r}, frames={written})",
+            f"(category={category!r}, mode={mode_label!r}, frames={written})\n"
+            "[INFO] Key 'r' (Return to Home) is ENABLED again.\n",
             flush=True,
         )
 
@@ -558,7 +563,10 @@ class DataCollectorNode(Node):
         print("Hotkeys:", flush=True)
         print("  Enter or Space : Toggle episode recording START / STOP", flush=True)
         print("  w/s, a/d, i/k, j/l : Teleoperate 4-DOF arm", flush=True)
-        print("  r              : Return smoothly to home_pose", flush=True)
+        print(
+            "  r              : Return to home_pose (disabled while recording)",
+            flush=True,
+        )
         print("  q              : Quit collector cleanly", flush=True)
         print(
             "=====================================================================\n",
