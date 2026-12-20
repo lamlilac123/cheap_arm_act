@@ -351,6 +351,7 @@ class DataCollectorNode(Node):
         )
 
         self._recording: bool = False
+        self._returning_home: bool = False
         self._active_writer: Optional[AsyncTakeWriter] = None
         self._record_start_ts: float = 0.0
         self._last_toggle_ts: float = -10.0
@@ -389,6 +390,7 @@ class DataCollectorNode(Node):
 
         self._active_writer = writer
         self._recording = True
+        self._returning_home = False  # Hủy lệnh về home nếu đang chạy dở
         self._record_start_ts = now
         self._enqueued_frames = 0
         self._dropped_frames = 0
@@ -458,7 +460,8 @@ class DataCollectorNode(Node):
             "\n[PROMPT] Choose target folder inside dataset_raw:\n"
             "  1) standard (dataset_raw/standard)\n"
             "  2) recover  (dataset_raw/recover)\n"
-            "  3) dagger   (dataset_raw/dagger)",
+            "  3) dagger   (dataset_raw/dagger)\n",
+            " Type 1/2/3 then press Enter",
             flush=True,
         )
         category_map = {
@@ -563,7 +566,7 @@ class DataCollectorNode(Node):
         )
 
         next_tick = time.perf_counter()
-        returning_home = False
+        self._returning_home = False
 
         try:
             while rclpy.ok():
@@ -593,7 +596,8 @@ class DataCollectorNode(Node):
                     elif ch == "q":
                         quit_requested = True
                     elif ch == "r":
-                        returning_home = True
+                        if not self._recording:
+                            self._returning_home = True
                     else:
                         motion_keys.append(ch)
 
@@ -617,13 +621,13 @@ class DataCollectorNode(Node):
                 obs_state = self.controller.get_state()
 
                 if motion_keys:
-                    returning_home = False
+                    self._returning_home = False
                     action = self.controller.step_from_keys("".join(motion_keys))
-                elif returning_home:
+                elif self._returning_home and not self._recording:
                     home_target = np.asarray(self.cfg.arm.home_pose, dtype=np.int32)
                     action = self.controller.step_to_target(home_target)
                     if np.array_equal(action, home_target):
-                        returning_home = False
+                        self._returning_home = False
                 else:
                     action = obs_state.copy()
 
