@@ -292,7 +292,7 @@ In a Kaggle notebook (**GPU T4/P100**):
 
 **Sanity gate first** (3 episodes; augmentation, dropout, weight decay, early stopping are turned off, target `ValMAE < 1.5`)
 <details>
-<summary><b>👉 Overfit-n training command (click to expand)</b>b></summary>
+<summary><b>👉 Overfit-n training command (click to expand)</b></summary>
     
 ```bash
 SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đổi thành đường dẫn đến script train của bạn
@@ -314,7 +314,7 @@ python3 "$SCRIPT_PATH" \
 
 **Then the full training run**
 <details>
-<summary><b>👉 Full dataset training command (click to expand)</b>b></summary>
+<summary><b>👉 Full dataset training command (click to expand)</b></summary>
     
 ```bash
 SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đổi thành đường dẫn đến script train của bạn
