@@ -27,7 +27,7 @@ EXEC_IT      := $(COMPOSE_BASE) exec $(SERVICE) $(ENTRYPOINT)
 .PHONY: help up up-hw up-gpu down shell build clean \
 	lint format typecheck test compose-check ci dev-check \
 	hw-prep ensure-hw test-hw calib collect convert-trim verify-data \
-	overfit train test-policy deploy deploy-check
+	install-train overfit train test-policy deploy deploy-check
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1mcheap_arm_act (vla_arm_nodes) - Available Commands\033[0m\n\n"} \
@@ -124,11 +124,61 @@ verify-data: ## Re-run dataset integrity, anti-leakage & sanity grid verificatio
 
 ##@ ACT Training & Edge Deployment Gates
 
+install-train: ## Install PyTorch (CPU) + onnxscript inside container for local training
+	$(EXEC_T) pip install -r requirements-local_train.txt --extra-index-url https://download.pytorch.org/whl/cpu
+
 overfit: ## Gate 2c: Overfit-N sanity gate on 3 episodes (target: ValMAE < 1.5 deg)
-	$(EXEC_T) python3 scripts/step4_train_act.py --overfit-n 3
+	@near_k=$$(python3 -c "import json; c=json.load(open('$(CONFIG_FILE)'))['control']; print(c.get('exec_chunk_steps') or 11)"); \
+	echo "[INFO] Running train with near_k=$$near_k"; \
+	$(EXEC_T) python3 scripts/step4_train_act.py \
+		--dataset-dir lerobot_dataset \
+		--output-dir act_outputs_overfit \
+		--onnx-out src/vla_arm_nodes/models/cheap_arm_act_overfit.onnx \
+		--visuals-dir runs/visuals_overfit \
+		--cache-in-ram \
+		--overfit-n 3 \
+		--near-k "$$near_k" \
+		--epochs 120
 
 train: ## Run full AMP + EMA ACT training and self-contained ONNX export
-	$(EXEC_T) python3 scripts/step4_train_act.py
+	@near_k=$$(python3 -c "import json; c=json.load(open('$(CONFIG_FILE)'))['control']; print(c.get('exec_chunk_steps') or 11)"); \
+	echo "[INFO] Running train with near_k=$$near_k"; \
+	$(EXEC_T) python3 scripts/step4_train_act.py \
+		--dataset-dir lerobot_dataset \
+		--output-dir act_outputs \
+		--onnx-out src/vla_arm_nodes/models/cheap_arm_act.onnx \
+		--visuals-dir runs/visuals \
+		--cache-in-ram \
+		--epochs 55 \
+		--batch-size 64 \
+		--lr 2e-4 \
+		--backbone-lr-scale 0.1 \
+		--warmup-frac 0.05 \
+		--freeze-backbone-epochs 3 \
+		--train-stride 1 \
+		--dropout 0.20 \
+		--token-dropout 0.08 \
+		--drop-path 0.08 \
+		--weight-decay 0.03 \
+		--state-noise-std 0.03 \
+		--jitter-frac 0.01 \
+		--cutout-prob 0.20 \
+		--kl-weight 1.0 \
+		--kl-warmup-epochs 12 \
+		--kl-free-bits 0.02 \
+		--horizon-decay 0.05 \
+		--vel-weight 0.05 \
+		--near-k "$$near_k" \
+		--best-metric val_mae_near \
+		--ema-decay 0.995 \
+		--eval-source both \
+		--patience 15 \
+		--min-epochs 18 \
+		--val-every 1 \
+		--log-every 1 \
+		--viz-every 5 \
+		--save-every 5 \
+		--seed 42
 
 test-policy: ## Gate 3: Validate ONNX metadata, numerical parity & CPU p95 <= 30ms latency
 	$(EXEC_T) python3 scripts/step5_test_policy.py

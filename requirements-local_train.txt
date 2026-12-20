@@ -1,0 +1,10 @@
+# File: requirements-local_train.txt
+# Optional dependencies ONLY for local training (scripts/step4_train_act.py)
+# Install on top of requirements.txt inside a local venv or GPU container.
+
+numpy==1.26.4
+
+torch==2.4.1
+torchvision==0.19.1
+
+onnxscript==0.1.0
