@@ -28,7 +28,7 @@
 
 </div>
 
-<!-- Tip: drop a demo GIF here, e.g. <p align="center"><img src="docs/demo.gif" width="640"></p> -->
+<p align="center"><img src="docs/demo.gif" width="640"></p>
 
 ---
 
