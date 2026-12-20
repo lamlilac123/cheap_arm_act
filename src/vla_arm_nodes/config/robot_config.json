@@ -106,6 +106,7 @@
     "dataset_raw_dir": "dataset_raw",
     "lerobot_dataset_dir": "lerobot_dataset",
     "device": "auto",
-    "intra_op_num_threads": 4
+    "intra_op_num_threads": 4,
+    "max_idle_run": 3
   }
 }

@@ -19,13 +19,14 @@ COMPOSE_HW   := docker compose -f docker-compose.yml -f docker-compose.hw.yml
 COMPOSE_GPU  := docker compose -f docker-compose.yml -f docker-compose.gpu.yml
 SERVICE      := vla_arm
 ENTRYPOINT   := /usr/local/bin/ros_entrypoint.sh
+CONFIG_FILE := src/vla_arm_nodes/config/robot_config.json
 
 EXEC_T       := $(COMPOSE_BASE) exec -T $(SERVICE) $(ENTRYPOINT)
 EXEC_IT      := $(COMPOSE_BASE) exec $(SERVICE) $(ENTRYPOINT)
 
 .PHONY: help up up-hw up-gpu down shell build clean \
 	lint format typecheck test compose-check ci dev-check \
-	hw-prep ensure-hw test-hw calib collect convert convert-trim verify-data \
+	hw-prep ensure-hw test-hw calib collect convert-trim verify-data \
 	overfit train test-policy deploy deploy-check
 
 help: ## Show available targets
@@ -113,11 +114,10 @@ calib: ensure-hw ## Gate 2b: Interactive 25Hz keyboard calibration & config save
 collect: ensure-hw ## Launch teleop collector (uses camera.source from robot_config.json)
 	$(EXEC_IT) ros2 launch vla_arm_nodes collect.launch.py
 
-convert: ## Convert raw takes to LeRobot v2.1 Parquet+MP4 + train-only stats & verify
-	$(EXEC_T) python3 scripts/step3_convert_lerobot.py --verify
-
-convert-trim: ## Rebuild LeRobot v2.1 dataset capping internal idle runs to 3 frames & verify
-	$(EXEC_T) python3 scripts/step3_convert_lerobot.py --overwrite --max-idle-run 3 --verify
+convert-trim: ## Rebuild LeRobot v2.1 dataset capping internal idle runs from robot_config.json & verify
+	@max_idle=$$(python3 -c "import json; print(json.load(open('$(CONFIG_FILE)'))['control'].get('max_idle_run', 3))"); \
+	echo "[INFO] Running convert-trim with max_idle_run=$$max_idle"; \
+	$(EXEC_T) python3 scripts/step3_convert_lerobot.py --overwrite --max-idle-run $$max_idle --verify
 
 verify-data: ## Re-run dataset integrity, anti-leakage & sanity grid verification only
 	$(EXEC_T) python3 scripts/step3_convert_lerobot.py --verify-only
