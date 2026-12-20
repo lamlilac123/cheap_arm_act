@@ -5,10 +5,10 @@ import numpy as np
 
 # ================= CẤU HÌNH ĐƯỜNG DẪN =================
 CONFIG_PATH = Path(
-    "../src/vla_arm_nodes/config/robot_config.json"
+    "src/vla_arm_nodes/config/robot_config.json"
 )  # <--- Điền đường dẫn tới robot_config.json
 RAW_DATASET_DIR_OVERRIDE = Path(
-    "../dataset_raw"  # Để None nếu muốn dùng dataset_raw_dir trong json
+    "dataset_raw"  # Để None nếu muốn dùng dataset_raw_dir trong json
 )
 EPS = 0.5
 # ======================================================

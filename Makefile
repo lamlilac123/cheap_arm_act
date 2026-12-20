@@ -26,8 +26,9 @@ EXEC_IT      := $(COMPOSE_BASE) exec $(SERVICE) $(ENTRYPOINT)
 
 .PHONY: help up up-hw up-gpu down shell build clean \
 	lint format typecheck test compose-check ci dev-check \
-	hw-prep ensure-hw test-hw calib collect convert-trim verify-data \
+	hw-prep ensure-hw test-hw calib collect recommend convert-trim verify-data \
 	install-train overfit train test-policy deploy deploy-check
+
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1mcheap_arm_act (vla_arm_nodes) - Available Commands\033[0m\n\n"} \
@@ -113,6 +114,9 @@ calib: ensure-hw ## Gate 2b: Interactive 25Hz keyboard calibration & config save
 
 collect: ensure-hw ## Launch teleop collector (uses camera.source from robot_config.json)
 	$(EXEC_IT) ros2 launch vla_arm_nodes collect.launch.py
+
+recommend: ## Analyze raw dataset and recommend chunk_size, exec_chunk_steps, and max_idle_run
+	$(EXEC_T) python3 scripts/step3_0_analyze_raw_data.py
 
 convert-trim: ## Rebuild LeRobot v2.1 dataset capping internal idle runs from robot_config.json & verify
 	@max_idle=$$(python3 -c "import json; print(json.load(open('$(CONFIG_FILE)'))['control'].get('max_idle_run', 3))"); \
