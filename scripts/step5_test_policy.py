@@ -401,7 +401,7 @@ def _gate4_benchmark_cpu_latency(
     timed_runs: int,
     max_p95_ms: float,
 ) -> dict[str, float]:
-    """Gate 4: Benchmark ONNX Runtime latency over 100 runs and enforce p95 <= 30.0 ms."""
+    """Gate 4: Benchmark ONNX Runtime latency over 100 runs and enforce p95 <= 100.0 ms."""
     print(
         f"[Gate 4] Benchmarking {timed_runs} runs (warmup={warmup_runs}, device={device}, "
         f"threads={cfg.control.intra_op_num_threads})..."

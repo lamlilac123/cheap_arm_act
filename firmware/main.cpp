@@ -213,7 +213,14 @@ namespace
         int led_level = 0;
         bool watchdog_hold = true;
 
-        ESP_LOGI(TAG, "Core 1 servo control task active (HOME=[90,90,90,0], WDT=500ms)");
+        ESP_LOGI(
+            TAG,
+            "Core 1 servo control task active (HOME=[%u,%u,%u,%u], WDT=%u ms)",
+            static_cast<unsigned>(HOME_ANGLES[0]),
+            static_cast<unsigned>(HOME_ANGLES[1]),
+            static_cast<unsigned>(HOME_ANGLES[2]),
+            static_cast<unsigned>(HOME_ANGLES[3]),
+            static_cast<unsigned>(pdTICKS_TO_MS(WATCHDOG_TIMEOUT_TICKS)));
 
         while (true)
         {

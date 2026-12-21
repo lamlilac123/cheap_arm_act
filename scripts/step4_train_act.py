@@ -1,4 +1,4 @@
-# File: scripts/step4_train_act_v2.py
+# File: scripts/step4_train_act.py
 """Step 4 (v2): Fast GPU-augmented, anti-overfit ACT training & self-contained ONNX export.
 
 v2 upgrades (100% state_dict & ONNX contract compatible with v1 / legacy):

@@ -184,7 +184,7 @@ train: ## Run full AMP + EMA ACT training and self-contained ONNX export
 		--save-every 5 \
 		--seed 42
 
-test-policy: ## Gate 3: Validate ONNX metadata, numerical parity & CPU p95 <= 30ms latency
+test-policy: ## Gate 3: Validate ONNX metadata, numerical parity & CPU p95 <= 100ms latency
 	$(EXEC_T) python3 scripts/step5_test_policy.py
 
 deploy: ensure-hw ## Launch autonomous 25Hz VLA control loop (uses camera.source from robot_config.json)
