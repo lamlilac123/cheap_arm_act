@@ -33,7 +33,8 @@ _staging/
 **/_staging/
 
 # Model weights, training runs & ONNX exports (keep models/.gitkeep)
-act_outputs/
+act_outputs*/
+runs/
 *.pt
 *.pth
 *.onnx
