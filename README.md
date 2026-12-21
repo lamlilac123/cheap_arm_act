@@ -21,6 +21,7 @@
 [**Architecture**](#-system-architecture) ·
 [**Bill of Materials**](#-bill-of-materials--15) ·
 [**Wiring**](#-hardware-wiring-camera--workspace) ·
+[**Lắp ráp**](#-lắp-ráp-cánh-tay) ·
 [**Quickstart**](#-quickstart) ·
 [**Training**](#-training-on-kaggle) ·
 [**Contracts**](#-interface-contracts) ·
@@ -182,6 +183,108 @@ Place the wooden arm on a DIY cardboard base framed with black electrical tape. 
 
 ---
 
+## 🔧 Lắp ráp cánh tay
+
+> [!IMPORTANT]
+> **Đây là bước quan trọng nhất của cả dự án.** Gắn lệch góc thì khớp sẽ bị kẹt hoặc không đủ tầm với, servo SG90 dễ cháy hoặc gãy bánh răng, và dữ liệu thu sau đó không còn dùng được khi lắp lại.
+>
+> **Nguyên tắc:** cho servo quay tới góc yêu cầu **trước**, rồi mới gắn trục quay (horn) và phần gỗ vào. **Mọi bước trong mục này đều bắt buộc.**
+
+### ✅ Chuẩn bị
+
+1. Đã nạp firmware và chạy `make hw-prep`, `make test-hw` (xem [Quickstart](#-quickstart)).
+2. Đã nối 4 servo đúng chân và cấp **nguồn 5V ngoài, chung GND** (xem [Wiring](#-hardware-wiring-camera--workspace)).
+3. **Chưa** gắn horn hay thanh nối vào đầu trục servo.
+4. Thực hiện các bước bên dưới trước khi lắp ráp cố định horn vào servo, thực hiện từng servo độc lập theo từng giai đoạn lắp
+5. chú ý đúng khớp, đúng chiều, đúng chân GPIO trước khi thực hiện (quan trọng)
+6. Chạy lệnh:
+
+```bash
+make calib
+```
+
+> [!CAUTION]
+> * Nếu thấy `[WARN] Could not open serial port`, chương trình đang **chạy mô phỏng**, servo không quay thật. Thoát ra và sửa kết nối trước.
+> * **Không bấm `[` `]` `H` `h` `v` `S` khi đang lắp.** Các phím này đổi giới hạn góc, vị trí Home hoặc lưu đè `robot_config.json`.
+> * Bấm `r` sẽ đưa tay **về Home**. Chỉ thoát bằng `q` khi các khớp đã lắp chuẩn hình minh họa bên dưới.
+> * Servo kêu rè, nóng lên hoặc khớp bị chặn: **ngắt nguồn servo ngay**.
+> * Không dùng tay vặn ép trục servo.
+
+### ⌨️ Phím điều khiển (mỗi lần bấm = 5°)
+
+| Khớp | Tăng góc | Giảm góc | MIN | Home | MAX |
+| :-- | :-: | :-: | :-: | :-: | :-: |
+| **Base** | `a` | `d` | `0°` | `70°` | `140°` |
+| **Shoulder** | `w` | `s` | `40°` | `40°` | `100°` |
+| **Elbow** | `i` | `k` | `115°` | `120°` | `165°` |
+| **Gripper** | `j` | `l` | `5°` | `5°` | `20°` |
+
+Góc hiện tại hiển thị trên dòng trạng thái của terminal (chú ý đúng khớp và góc).
+
+**Chiều đúng khi tăng góc:**
+
+* **Base:** xoay ngược chiều kim đồng hồ (nhìn từ trên xuống và từ sau ra trước).
+* **Shoulder:** ngã ra trước, từ điểm giữa ra trước mũi.
+* **Elbow:** ngã ra sau, từ giữa ra sau thân.
+* **Gripper:** đóng lại (`5°` là mở, `20°` là đóng).
+
+Nếu khớp chuyển động ngược với mô tả, khớp đó đang lắp sai hướng.
+
+### 🔁 Quy trình cho mỗi khớp
+
+1. Bấm phím để đưa servo tới **góc lắp** (ghi trên ảnh: "lắp tại đây").
+2. Gắn horn sao cho tư thế cơ khí **giống ảnh nhất**, rồi mới vặn ốc cố định vào tâm servo.
+3. Quay **từ từ** tới MIN và MAX, so với ảnh.
+4. Lệch nhiều hoặc bị kẹt: đưa về góc lắp, tháo horn, căn chỉnh rồi gắn lại.
+
+> [!NOTE]
+> Horn chỉ ăn khớp theo từng răng nên có thể lệch vài độ. Hãy chọn răng gần đúng nhất.
+
+Lắp theo thứ tự: **Base → Shoulder → Elbow → Gripper**.
+
+---
+
+### 1️⃣ Base: quan trọng nhất ⭐
+
+**Lắp tại `70°` (MIDDLE)**, sau đó kiểm tra ở `0°` và `140°`. Base quyết định hướng của toàn bộ cánh tay.
+
+<p align="center"><img src="docs/assembly/base.jpg" alt="Base ở 0, 70 và 140 độ" width="100%"></p>
+
+- [ ] Ở `70°`, tay hướng đúng như ảnh giữa.
+- [ ] Quay đủ `0° → 140°` mà không vướng, không căng dây.
+
+### 2️⃣ Shoulder
+
+**Lắp tại `40°` (MIN)**, kiểm tra tới `100°`.
+
+<p align="center"><img src="docs/assembly/shoulder.jpg" alt="Shoulder ở 40 và 100 độ" width="100%"></p>
+
+- [ ] Hai tư thế giống ảnh, không chạm đế.
+
+### 3️⃣ Elbow
+
+**Lắp tại `115°` (MIN)**, kiểm tra tới `165°`.
+
+<p align="center"><img src="docs/assembly/elbow.jpg" alt="Elbow ở 115 và 165 độ" width="100%"></p>
+
+- [ ] Hai tư thế giống ảnh, không chạm đế.
+
+### 4️⃣ Gripper
+
+**Lắp tại `5°` (MIN)**, kiểm tra tới `20°`.
+
+<p align="center"><img src="docs/assembly/gripper.jpg" alt="Gripper ở 5 và 20 độ" width="100%"></p>
+
+- [ ] Hàm kẹp giống ảnh ở cả hai góc, không cho kẹp đóng quá sát, chừa khoảng cách nhỏ hơn vật một tí (tránh gãy răng servo).
+
+### 🏁 Kiểm tra cuối
+
+- [ ] Lần lượt đưa từng khớp qua MIN và MAX khi đã lắp đủ: không kẹt, không rè.
+- [ ] Thử cả khi các khớp khác ở MIN và MAX, vì có tư thế chỉ vướng khi kết hợp.
+- [ ] Bấm `r` để về Home, rồi `q` để thoát.
+
+---
+
 ## 🚀 Quickstart
 
 All workflows run inside reproducible ROS 2 Humble containers (`service: vla_arm`, `ROS_DOMAIN_ID=42`, `ROS_LOCALHOST_ONLY=1`) through the `Makefile`.
@@ -212,6 +315,8 @@ make hw-prep
 
 # Verify the CRC-8 serial link, IP camera stream and 4-servo motion
 make test-hw
+
+# Assembling the arm? Follow the "Lắp ráp cánh tay" section first
 
 # Interactive 25 Hz calibration; saves joint bounds to robot_config.json
 make calib
