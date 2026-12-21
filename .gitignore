@@ -35,6 +35,9 @@ _staging/
 # Model weights, training runs & ONNX exports (keep models/.gitkeep)
 act_outputs*/
 runs/
+
+# Ghi chú làm việc nội bộ (không đưa lên repo)
+RELEASE_PLAN.md
 *.pt
 *.pth
 *.onnx
