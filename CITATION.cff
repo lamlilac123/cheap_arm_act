@@ -1,0 +1,42 @@
+cff-version: 1.2.0
+message: "Nếu bạn dùng cheap_arm_act trong bài báo, đồ án hoặc sản phẩm, hãy trích dẫn như sau."
+title: "cheap_arm_act: Reproducible Low-Cost Vision-Language-Action Robot Arm (< $15)"
+abstract: >-
+  A reproducible, ultra-low-cost 4-DOF robotic manipulator that learns a
+  Vision-Language-Action / Action Chunking with Transformers (ACT) policy from
+  teleoperated demonstrations. Training runs on a free Kaggle GPU; deployment
+  runs a deterministic 25 Hz ROS 2 control loop with ONNX Runtime on a laptop
+  CPU, communicating with a pure ESP-IDF/FreeRTOS ESP32 over a CRC-8 protected
+  binary serial protocol.
+type: software
+authors:
+  - family-names: "Nguyễn"
+    given-names: "Việt Lâm"
+repository-code: "https://github.com/lamlilac123/cheap_arm_act"
+url: "https://github.com/lamlilac123/cheap_arm_act"
+license: Apache-2.0
+version: "1.0.0"
+date-released: "2026-12-21"
+keywords:
+  - robotics
+  - vision-language-action
+  - imitation-learning
+  - action-chunking-transformers
+  - ros2
+  - esp32
+  - onnx
+  - low-cost
+references:
+  - type: article
+    title: "Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware"
+    authors:
+      - family-names: "Zhao"
+        given-names: "Tony Z."
+      - family-names: "Kumar"
+        given-names: "Vikash"
+      - family-names: "Levine"
+        given-names: "Sergey"
+    year: 2023
+    journal: "Robotics: Science and Systems (RSS)"
+    doi: "10.15607/RSS.2023.XIX.016"
+    url: "https://arxiv.org/abs/2304.13705"
