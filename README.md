@@ -154,7 +154,7 @@ Thống kê chuẩn hoá (`state_mean/std`, `action_mean/std`) cùng kích thư�
 > khởi động của các servo (không nằm trong danh mục linh kiện; dùng nguồn sẵn có), và nối **GND chung**
 > giữa nguồn đó với `GND` của ESP32.
 
-### 1. Sơ đồ chân ESP32 và ánh xạ LEDC PWM
+### 1. Sơ đồ chân ESP32 và mapping LEDC PWM
 
 Tất cả khớp dùng LEDC PWM `50 Hz`, 14-bit, **`500–2500 us`**.
 
@@ -205,8 +205,7 @@ quan sát được cả kẹp gắp và vùng đích mà không bị che khuất
 
 > [!IMPORTANT]
 > **Đây là bước quan trọng nhất của toàn bộ dự án.** Gắn lệch góc sẽ khiến khớp bị kẹt hoặc không đủ
-> tầm với; servo SG90 dễ cháy hoặc gãy bánh răng; và dữ liệu đã thu sẽ bị lệch và không dùng lại được
-> khi lắp lại.
+> tầm với; servo SG90 dễ cháy hoặc gãy bánh răng; và dữ liệu đã thu sẽ bị lệch, không dùng lại được khi lắp lại.
 >
 > **Nguyên tắc:** đưa servo tới góc yêu cầu **trước**, sau đó mới gắn trục quay (horn) và phần gỗ.
 > **Mọi bước trong mục này đều bắt buộc.**
@@ -341,7 +340,7 @@ flowchart LR
     S1["1️⃣ dev-check"] --> S2["2️⃣ flash + bring-up"] --> S3["3️⃣ collect + convert"] --> S4["4️⃣ overfit + train"] --> S5["5️⃣ deploy-check"]
 ```
 
-### 1️⃣ CI / kiểm thử offline *(không cần phần cứng)*
+### 1️⃣ CI / test offline *(không cần phần cứng)*
 
 ```bash
 git clone https://github.com/lamlilac123/cheap_arm_act.git
@@ -539,14 +538,14 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--epochs` | `240` / `60` | `55` | Tổng số epoch huấn luyện |
 | `--batch-size` | `16` / tự động (`64` nếu VRAM ≥ 7.5 GB, ngược lại `32`; `32` trên CPU) | `64` | Kích thước mini-batch |
 | `--lr` | `2e-4` | `2e-4` | Learning rate gốc cho Transformer head |
-| `--backbone-lr-scale` | `0.1` | `0.1` | Hệ số nhân tốc độ học cho backbone MobileNetV3-Small |
+| `--backbone-lr-scale` | `0.1` | `0.1` | Hệ số nhân learning rate cho backbone MobileNetV3-Small |
 | `--warmup-frac` | `0.05` | `0.05` | Tỉ lệ tổng số bước dành cho learning rate warmup |
 | `--freeze-backbone-epochs` | `0` (luôn `0` khi overfit) | `3` | Đóng băng toàn bộ backbone trong N epoch đầu |
 | `--train-stride` | `1` | `1` | Bước lấy mẫu frame cho cửa sổ huấn luyện |
 | `--overfit-n` | `0` (huấn luyện đầy đủ) | – | Bước kiểm tra overfit trên N episode cố định (`make overfit` = `3`) |
 | `--seed` | `42` | `42` | Seed ngẫu nhiên để đảm bảo tính lặp lại |
 
-**② Chống overfit và tăng cường dữ liệu**
+**② Chống overfit và data augmentation**
 
 | Tham số | Mặc định | Lần chạy hiện tại | Ý nghĩa |
 | :--- | :--- | :--- | :--- |
@@ -554,17 +553,17 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--token-dropout` | `0.0` / `0.10` | `0.08` | Dropout token thị giác theo không gian khi huấn luyện |
 | `--drop-path` | `0.0` / `0.10` | `0.08` | Xác suất stochastic depth (drop-path) |
 | `--weight-decay` | `0.0` / `0.05` | `0.03` | AdamW weight decay (bỏ qua bias/norm/embed/pos) |
-| `--state-noise-std` | `0.02` (ép `0` khi overfit) | `0.03` | Độ lệch chuẩn nhiễu Gaussian thêm vào `observation.state` đã chuẩn hoá |
-| `--jitter-frac` | `0.02` | `0.01` | Mức biến đổi màu/độ sáng khi tăng cường dữ liệu |
+| `--state-noise-std` | `0.02` (`0` khi overfit) | `0.03` | Độ lệch chuẩn Gaussian noise thêm vào `observation.state` đã chuẩn hoá |
+| `--jitter-frac` | `0.02` | `0.01` | Mức biến đổi màu/độ sáng khi data augmentation |
 | `--cutout-prob` | `0.25` | `0.20` | Xác suất micro-cutout trên GPU |
 | `--kl-weight` | `1.0` / `10.0` | `1.0` | Trọng số KL divergence mục tiêu của CVAE |
 | `--kl-warmup-epochs` | `10` / `5` | `12` | Số epoch warmup tuyến tính cho trọng số KL |
 | `--kl-free-bits` | `0.0` | `0.02` | KL divergence tối thiểu cho mỗi không gian ẩn (latent) — free bits |
-| `--horizon-decay` | `0.0` | `0.05` | Suy giảm hàm mũ cho trọng số L1 theo từng bước trong action chunk |
+| `--horizon-decay` | `0.0` | `0.05` | Exponential decay cho trọng số L1 theo từng bước trong action chunk |
 | `--vel-weight` | `0.25` | `0.05` | Trọng số L1 loss cho velocity smoothing |
 | `--freeze-backbone-stages` | `0` (luôn `0` khi overfit) | – | Đóng băng N stage đầu của MobileNetV3 |
-| `--cpu-aug` | tắt | – | Chạy tăng cường dữ liệu trên CPU thay vì GPU |
-| `--no-bn-recalib` | tắt | – | Bỏ qua bước hiệu chuẩn lại BatchNorm sau huấn luyện |
+| `--cpu-aug` | tắt | – | Chạy data augmentation trên CPU thay vì GPU |
+| `--no-bn-recalib` | tắt | – | Bỏ qua bước recalibrate BatchNorm sau huấn luyện |
 
 **③ Chỉ số, checkpoint và resume**
 
@@ -574,7 +573,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--best-metric` | `val_mae` | `val_mae_near` | Chỉ số chọn `best.pt` (`val_mae`, `val_mae_step0`, `val_mae_near`, `val_rmse`) |
 | `--ema-decay` | `0.995` | `0.995` | Hệ số suy giảm của trọng số trung bình trượt (EMA) |
 | `--eval-source` | `both` | `both` | Bộ trọng số dùng để đánh giá: `both`, `ema` hoặc `raw` |
-| `--patience` | `15` (ép `0` khi overfit) | `15` | patience cho early stopping — số epoch chờ trước khi dừng sớm; `0` là tắt |
+| `--patience` | `15` (`0` khi overfit) | `15` | patience cho early stopping — số epoch chờ trước khi dừng sớm; `0` là tắt |
 | `--min-epochs` | `10` | `18` | Số epoch tối thiểu trước khi early stopping có thể kích hoạt |
 | `--max-minutes` | `0.0` (không giới hạn) | – | Giới hạn thời gian chạy (phút); `0` là tắt |
 | `--val-every` | `1` | `1` | Chạy validation mỗi N epoch |
@@ -685,7 +684,7 @@ Cột **HW** = có cần ESP32 và camera thật hay không.
 | `make up-gpu` | Khởi động container có NVIDIA GPU overlay (huấn luyện cục bộ) | – |
 | `make shell` | Mở bash trong container | – |
 | `make build` · `make clean` | `colcon build` package ROS 2 · xoá `build/ install/ log/` và cache kiểm thử | – |
-| `make compose-check` | Kiểm tra hợp lệ 3 file compose | – |
+| `make compose-check` | Validate 3 file compose | – |
 | `make lint` · `make format` | `ruff check` + `ruff format --check` · tự động sửa định dạng | – |
 | `make typecheck` | `mypy` trên `src/` và `scripts/` | – |
 | `make test` | 4 tier pytest + coverage ≥ 75 % | – |
