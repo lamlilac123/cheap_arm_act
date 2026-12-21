@@ -232,7 +232,11 @@ make calib
 
 Góc hiện tại hiển thị trên dòng trạng thái của terminal (chú ý đúng khớp và góc).
 
-**Các phím khác của `make calib`** (in ra bằng cách bấm `?` bất cứ lúc nào):
+> Bấm `?` bất cứ lúc nào để in lại bảng phím (gồm cả phím nâng cao: chọn khớp, sửa limit, lưu config).
+
+<details>
+<summary><b>👉 Phím nâng cao của <code>make calib</code></b> (click to expand)</summary>
+<br>
 
 | Phím | Tác dụng | Ghi chú |
 | :-: | :-- | :-- |
@@ -240,17 +244,16 @@ Góc hiện tại hiển thị trên dòng trạng thái của terminal (chú ý
 | `+` / `=` · `-` | Tăng / giảm `max_step_per_tick` của khớp (1°/tick) | Không vượt giới hạn vật lý `floor(600/fps)` |
 | `[` · `]` | Ghi góc hiện tại làm `joint_min` · `joint_max` | Tự nới/kéo `home_pose` nếu nằm ngoài |
 | `H` · `h` | Ghi góc hiện tại làm home **của một khớp** · **của cả 4 khớp** | |
-| `r` | Về Home (giữ nguyên giới hạn) | |
 | `c` | Benchmark FPS camera IP đang chạy (mặc định 3 s) | Xem `--benchmark-seconds` |
-| `p` | In JSON config đang nháp (chưa lưu) | Để kiểm tra trước khi ghi |
+| `p` | In JSON config đang nháp (chưa lưu) | Kiểm tra trước khi ghi |
 | `v` / `S` | **Validate + lưu** `robot_config.json` (atomic) | Hỏi xác nhận |
-| `?` | In lại banner + bảng phím | |
-| `q` | Thoát (không lưu) | |
+| `?` · `q` | In lại bảng phím · Thoát (không lưu) |
 
 > [!WARNING]
-> `[` `]` `H` `h` `+` `-` **sửa config đang nháp**; chỉ khi bấm `v`/`S` mới ghi ra `robot_config.json`.
-> Sau khi lưu, **phải `(cd firmware && pio run -t upload)`** nếu bạn **nới rộng** `joint_min`/`joint_max`
-> (xem callout *Đổi dải xung PWM* / *Firmware clamp cứng* ở Configuration Cheat-Sheet).
+> `[` `]` `H` `h` `+` `-` chỉ sửa **bản nháp**; bấm `v`/`S` mới ghi ra `robot_config.json`.
+> Nếu bạn **nới rộng** `joint_min`/`joint_max` thì phải **re-flash firmware** (xem *Configuration Cheat-Sheet*).
+
+</details>
 
 **Chiều đúng khi tăng góc:**
 
@@ -338,8 +341,8 @@ make dev-check
 ### 2️⃣ Firmware flash & hardware bring-up
 
 > [!NOTE]
-> **Cần PlatformIO** để flash: `pip install platformio` (CLI) hoặc extension *PlatformIO IDE* trong VSCode.
-> Kiểm tra bằng `pio --version`. Board đã cấu hình sẵn trong `firmware/platformio.ini` (`esp32dev`, framework `espidf`).
+> **Cần PlatformIO** để flash — extension **PlatformIO IDE** của VS Code / Cursor đã kèm sẵn,
+> không cần cài gì trên host.
 
 ```bash
 # Flash the pure ESP-IDF/FreeRTOS firmware to the ESP32
@@ -620,34 +623,42 @@ make deploy-check
 | `r` | **Về Home an toàn**: hãm dần về `home_pose`, giữ `home_settle_s` (mặc định `1.0 s`) rồi mới quay lại policy. Bấm lại `r` để gia hạn. Debounce `0.35 s`. Kết quả inference đang bay sẽ **bị huỷ** để không giật tay. |
 | `Ctrl+C` | Dừng node, đẩy nốt frame video còn trong hàng đợi rồi mới thoát (drain tối đa `0.45 s`). |
 
-**Ghi hình tự động:** khi chạy thật (`make deploy`, có camera), node **tự ghi** toàn bộ phiên ra
-`act_outputs/deploy_videos/deploy_<timestamp>.mp4` + sidecar `.json` cùng tên (target/effective fps,
-frames_written, dropped_frames, `hold_transitions`, `home_triggers`, codec, model_path, started/ended).
-Video được ghi **bất đồng bộ** (thread riêng, buffer có hạn) nên **không** làm rớt nhịp 25 Hz.
+**Ghi hình tự động:** phiên chạy thật tự ghi ra `act_outputs/deploy_videos/deploy_<timestamp>.mp4`
++ sidecar `.json` (fps, dropped frames, số lần HOLD/home). Ghi **bất đồng bộ** nên không rớt nhịp 25 Hz.
 
-Tắt ghi hình bất cứ lúc nào bằng `ros2 param set` (ví dụ dưới). Nếu ổ đĩa còn **< 50 MB trống**, ghi hình tự dừng.
+<details>
+<summary><b>👉 Tuỳ chỉnh ghi hình (ROS 2 param)</b> (click to expand)</summary>
+<br>
 
-| ROS 2 param (node `vla_inference_node`) | Default | Ý nghĩa |
+| Param (node `vla_inference_node`) | Default | Ý nghĩa |
 | :-- | :-- | :-- |
 | `record_video` | `true` khi chạy thật | Bật/tắt ghi video |
 | `video_dir` | `act_outputs/deploy_videos` | Thư mục đầu ra |
 | `video_overlay` | `true` | Vẽ overlay (góc khớp, latency, mode) lên frame |
-| `video_codec` | `auto` | `auto` → `mp4v` → `avc1` → `MJPG` (fallback an toàn cho Docker headless) |
+| `video_codec` | `auto` | `auto` → `mp4v` → `avc1` → `MJPG` (fallback cho Docker headless) |
 | `enable_home_hotkey` | `true` khi chạy thật | Bật phím `r` (cần TTY) |
 | `home_settle_s` | `1.0` | Thời gian giữ ở Home trước khi chạy tiếp |
 
 ```bash
-# Ví dụ tắt ghi hình cho phiên benchmark
-ros2 launch vla_arm_nodes deploy.launch.py
-# rồi ở terminal khác:
+# Tắt ghi hình giữa phiên (ví dụ khi benchmark)
 ros2 param set /vla_inference_node record_video false
 ```
+
+> Ổ đĩa còn **< 50 MB trống** → ghi hình tự dừng.
+
+</details>
 
 ---
 
 ## 🧰 Make Targets Reference
 
 Toàn bộ workflow chạy qua `make` (không cần nhớ lệnh `docker compose` nào).
+Gõ **`make help`** để xem danh sách target ngay trong terminal — bảng dưới đây chỉ để tra cứu.
+
+<details>
+<summary><b>👉 Danh sách 29 make target</b> (click to expand)</summary>
+<br>
+
 Cột **HW** = có cần ESP32 + camera thật không.
 
 | Target | Việc nó làm | HW |
@@ -677,6 +688,8 @@ Cột **HW** = có cần ESP32 + camera thật không.
 | `make test-policy` | **Gate 3**: ONNX metadata + zero-alloc + p95 ≤ 100 ms | – |
 | `make deploy` | Chạy vòng điều khiển tự chủ 25 Hz | 🔌 |
 | `make deploy-check` | **Gate 5**: `test-policy` rồi `deploy` | 🔌 |
+
+</details>
 
 > [!TIP]
 > Port serial khác? `SERIAL_PORT=/dev/ttyACM0 make test-hw` — dùng **cùng giá trị** cho mọi lệnh trong phiên.
@@ -708,9 +721,12 @@ make overfit && make train && make test-policy
 The value is stored in `lerobot_dataset/meta/info.json`, so a Kaggle run without `--config` trains with the same horizon automatically.
 
 > [!NOTE]
-> Giá trị mặc định khai báo trong `config_schema.py` (vd. `chunk_size = 15`, home pose `[90, 90, 90, 0]`)
-> chỉ là **fallback generic** cho một cánh tay SG90 bất kỳ. **Single Source of Truth luôn là
+> Default trong `config_schema.py` (vd. `chunk_size = 15`) chỉ là fallback generic; **SSOT luôn là
 > `robot_config.json`** — mọi lệnh `make` đọc file này trước.
+
+<details>
+<summary><b>🔧 Tuỳ chỉnh <code>firmware/main.cpp</code></b> (mở khi phần cứng của bạn khác mặc định)</summary>
+<br>
 
 **Chỉ có `firmware/main.cpp` là cần sửa tay, và chỉ khi:**
 
@@ -752,6 +768,8 @@ The value is stored in `lerobot_dataset/meta/info.json`, so a Kaggle run without
 > `arm.pwm_min_us`, `arm.pwm_max_us`, `arm.pwm_freq_hz` and `serial.mcu_watchdog_timeout_ms` are validated on the host but are **not sent to the ESP32**: the firmware has its own compile-time constants.
 > ⇒ Dải xung phải sửa **ở cả hai nơi** cho khớp nhau: **firmware quyết định xung thật**, còn JSON để host
 > validate và để `make calib` / tài liệu của bạn nhất quán.
+
+</details>
 
 ---
 
