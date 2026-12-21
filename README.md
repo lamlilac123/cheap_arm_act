@@ -49,7 +49,7 @@ Train an end-to-end visuomotor policy on a **free Kaggle GPU**, then deploy it i
 
 ## 🏗️ System Architecture
 
-The system has three pipelines: **(A)** collect data, **(B)** train and export, **(C)** run autonomously.
+The system has three pipelines: *(A)* collect data, *(B)* convert, train and export, *(C)* verify and run autonomously.
 
 ### (A) Teleop Data Collection · `make collect`
 
@@ -75,7 +75,7 @@ flowchart LR
     E --> F["📦 cheap_arm_act.onnx<br/>single file,<br/>embedded stats"]
 ```
 
-### (C) Real-Time Autonomous Edge Deployment · `make deploy`
+## (C) Real-Time Autonomous Edge Deployment · `make deploy-check`
 
 ```mermaid
 flowchart TB
