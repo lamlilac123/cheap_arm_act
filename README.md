@@ -599,25 +599,51 @@ NEAR_K=11                                                 # đặt bằng giá t
 ## 💻 Huấn luyện cục bộ
 
 > [!IMPORTANT]
-> **Cần chạy `make install-train` trước**, nếu không sẽ gặp lỗi `ModuleNotFoundError: torch`.
-> Lệnh này cài PyTorch (bản CPU) và `onnxscript` **bên trong container** (không ảnh hưởng host), chỉ cần một lần.
+> Huấn luyện trên máy cá nhân **khó hơn Kaggle**: CPU có thể mất vài giờ, VRAM nhỏ dễ OOM, và mọi bước
+> dưới đây chạy **trong container** chứ không phải trên host. Chỉ chọn hướng này khi không dùng được Kaggle.
+>
+> Trước khi train, **bắt buộc** cài PyTorch một lần — nếu không sẽ gặp `ModuleNotFoundError: torch`:
+>
+> * Máy chỉ có CPU: `make install-train` (torch bản CPU).
+> * Có GPU NVIDIA (đã cài driver): `make install-train-gpu` — tự bật GPU overlay và cài torch CUDA 12.1.
+
+**Bước 1 — Cài PyTorch (chọn đúng một trong hai lệnh).**
+
+CPU:
 
 ```bash
-# Cài PyTorch (CPU) và onnxscript trong container — chỉ cần một lần
 make install-train
+```
 
-# Gate 2: overfit trên 3 episode cố định (mục tiêu ValMAE < 1.5 deg)
+GPU NVIDIA:
+
+```bash
+make install-train-gpu
+```
+
+**Bước 2 — Overfit kiểm tra nhanh (Gate 2c) trên 3 episode, mục tiêu `ValMAE < 1.5 deg`.**
+
+Yêu cầu: đã có `lerobot_dataset/` từ `make convert-trim`.
+
+```bash
 make overfit
+```
 
-# Huấn luyện đầy đủ AMP + EMA, xuất ra cheap_arm_act.onnx tự chứa
+**Bước 3 — Huấn luyện đầy đủ (AMP + EMA), xuất `cheap_arm_act.onnx` tự chứa.**
+
+Chỉ chạy sau khi Bước 1 xong; nên chạy Bước 2 trước để chắc dữ liệu ổn.
+
+```bash
 make train
 ```
 
-> [!TIP]
-> Huấn luyện trên CPU **rất chậm** (`make overfit` mất vài chục phút). Nếu có GPU NVIDIA: `make up-gpu`
-> rồi cài PyTorch bản CUDA bằng cách bỏ `--extra-index-url https://download.pytorch.org/whl/cpu`
-> trong target **`install-train` của `Makefile`** (`requirements-local_train.txt` chỉ ghim phiên bản,
-> không chứa `--extra-index-url`). Phương án nhanh nhất vẫn là huấn luyện trên **Kaggle** như mục trên.
+> [!NOTE]
+> `make overfit` không đạt `ValMAE < 1.5`? Trước tiên kiểm tra lại dữ liệu đã thu — 3 episode dùng cho
+> overfit phải là mẫu sạch, không trùng lặp và giữ nguyên bố cục camera/ánh sáng. Nếu vẫn không đạt thì
+> thu thêm dữ liệu và chạy thẳng `make train` (overfit chỉ là bước kiểm tra nhanh, không chặn train full).
+>
+> Với GPU, `make install-train-gpu` tự dùng `--extra-index-url https://download.pytorch.org/whl/cu121`;
+> với CPU, `make install-train` dùng `.../whl/cpu`. Không cần sửa `requirements-local_train.txt`.
 
 ---
 
@@ -676,7 +702,7 @@ Toàn bộ quy trình được thực hiện qua `make` (không cần nhớ lệ
 Gõ **`make help`** để xem danh sách target ngay trong terminal — bảng dưới đây dùng để tra cứu.
 
 <details>
-<summary><b>👉 29 target trong Makefile</b> (click to expand)</summary>
+<summary><b>👉 30 target trong Makefile</b> (click to expand)</summary>
 <br>
 
 Cột **HW** = có cần ESP32 và camera thật hay không.
@@ -702,7 +728,7 @@ Cột **HW** = có cần ESP32 và camera thật hay không.
 | `make recommend` | Phân tích `dataset_raw/`, gợi ý `chunk_size` / `exec_chunk_steps` / `max_idle_run` | – |
 | `make convert-trim` | Chuyển raw sang LeRobot v2.1, trim idle, kèm `--verify` | – |
 | `make verify-data` | Chỉ chạy lại bước audit dataset (`--verify-only`) | – |
-| `make install-train` | Cài torch (CPU) và onnxscript trong container | – |
+| `make install-train` · `make install-train-gpu` | Cài torch (CPU / CUDA 12.1) và onnxscript trong container | – |
 | `make overfit` | **Gate 2c**: overfit 3 episode (`ValMAE < 1.5°`) | – |
 | `make train` | Huấn luyện đầy đủ AMP + EMA, xuất `cheap_arm_act.onnx` | – |
 | `make test-policy` | **Gate 3**: metadata ONNX + zero-alloc + p95 ≤ 100 ms | – |
@@ -906,7 +932,7 @@ lúc thu dữ liệu và lúc triển khai**.
 ```text
 cheap_arm_act/
 ├── README.md                    # Tài liệu cộng đồng và kiến trúc
-├── Makefile                     # Zero-flag workflow automation (29 lệnh, xem `make help`)
+├── Makefile                     # Zero-flag workflow automation (30 target, xem `make help`)
 ├── Dockerfile                   # Multi-stage ROS 2 Humble (base → dev / builder → runtime)
 ├── docker-compose.yml           # Stack dev & CI offline (service: vla_arm)
 ├── docker-compose.hw.yml        # Overlay phần cứng (/dev/ttyUSB0, host network cho IP camera)
