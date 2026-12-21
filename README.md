@@ -5,7 +5,7 @@
 ### Học Vision-Language-Action (VLA) với chi phí **dưới 15 USD**
 
 **Dự án nhập môn Vision-Language-Action và Action Chunking with Transformers (ACT)<br>
-chi phí thấp, **reproducible**, chất lượng kỹ thuật chuẩn production.**
+chi phí thấp, chất lượng kỹ thuật chuẩn production.**
 
 <br>
 
@@ -38,7 +38,7 @@ chi phí thấp, **reproducible**, chất lượng kỹ thuật chuẩn producti
 
 ## ✨ Điểm nổi bật
 
-Huấn luyện một policy visuomotor end-to-end (từ ảnh ra hành động) trên **GPU Kaggle miễn phí**, sau đó
+Huấn luyện một policy visuomotor (từ ảnh ra hành động) end-to-end trên **GPU Kaggle miễn phí**, sau đó
 triển khai trong vòng điều khiển ROS 2 ổn định ở **25 Hz** trên **CPU laptop thông thường**.
 
 | | |
@@ -47,7 +47,7 @@ triển khai trong vòng điều khiển ROS 2 ổn định ở **25 Hz** trên 
 | ⏱️ **Thời gian thực** | Vòng lặp `25.0 Hz` (chu kỳ `40.0 ms`) · suy luận ONNX bất đồng bộ `~25 ms` trên CPU (ngưỡng: p95 `<= 100 ms`) |
 | 🦾 **Robot** | Cánh tay 4 bậc tự do bằng gỗ cắt laser, servo SG90 |
 | 🔌 **Đường truyền** | Giao thức nhị phân có CRC-8 tới vi điều khiển ESP32 thuần **ESP-IDF / FreeRTOS** |
-| 👁️ **Thị giác** | Điện thoại chạy **IP Camera Lite** là cảm biến duy nhất |
+| 👁️ **Thị giác** | Điện thoại chạy **IP Camera Lite** |
 | 🛡️ **An toàn** | Bảo vệ hai lớp: host + watchdog trên MCU |
 
 ---
@@ -134,12 +134,12 @@ Thống kê chuẩn hoá (`state_mean/std`, `action_mean/std`) cùng kích thư�
 
 | Linh kiện | Thông số | SL | Chi phí dự kiến (USD / VND) |
 | :-- | :-- | :-: | --: |
-| **Vi điều khiển** | ESP32 DevKit 30 chân (`esp32dev`, cầu USB-UART) | 1 | ~$2.60 (`65k`) |
-| **Board mở rộng** | Shield 30 chân cho ESP32 (terminal vít/chân cắm) | 1 | ~$2.00 (`50k`) |
+| **Vi điều khiển** | ESP32 DevKit 30 chân (giao tiếp USB-UART) | 1 | ~$2.60 (`65k`) |
+| **Board mở rộng** | Shield 30 chân cho ESP32 | 1 | ~$2.00 (`50k`) |
 | **Servo** | Micro servo SG90 9g 180° (`4.8V-5V`, `1.8 kg·cm`, `600 deg/s`) | 4 | ~$4.80 (`120k`) |
 | **Kit tay gắp** | Kit tay gắp gỗ cắt laser 4 bậc tự do bán sẵn | 1 | ~$2.80 (`70k`) |
-| **Giá đỡ camera** | Giá đỡ điện thoại bán sẵn | 1 | ~$0.40 (`10k`) |
-| **Cảm biến thị giác** | Điện thoại iOS/Android sẵn có, chạy **IP Camera Lite** | 1 | $0 |
+| **Giá đỡ camera** | Giá đỡ điện thoại cố định | 1 | ~$0.40 (`10k`) |
+| **Cảm biến thị giác** | Điện thoại iOS sẵn có, chạy **IP Camera Lite** | 1 | $0 |
 | **Tổng** | | | **~$12.60 (`~315k VND`)** |
 
 ---
@@ -194,10 +194,10 @@ Mọi target trong Makefile (`make test-hw`, `make calib`, `make collect`, `make
 không cần tham số dòng lệnh và không cần sửa `Makefile`, `Dockerfile` hay `docker-compose*.yml`.
 
 **🧪 Khu vực làm việc chuẩn.**
-Đặt cánh tay lên đế bìa carton viền băng dính đen. Nghiêng giá đỡ điện thoại xuống một góc nhỏ để
-quan sát được cả kẹp gắp và vùng đích mà không bị che khuất.
+Đặt cánh tay lên khu vực ít vật cản trở và không thay đổi ánh sáng theo thời tiết. Nghiêng giá đỡ điện thoại xuống một góc để
+quan sát được cả tay gắp và mục tiêu mà không bị che khuất.
 
-> 🎯 **Nhiệm vụ:** gắp vật và đặt vào ô đích màu đỏ.
+> 🎯 **Nhiệm vụ:** gắp vật và đặt vào vị trí mục tiêu.
 
 ---
 
@@ -278,7 +278,7 @@ Nếu khớp chuyển động ngược với mô tả trên, khớp đó đang �
 ### 🔁 Quy trình cho mỗi khớp
 
 1. Nhấn phím đưa servo tới **góc lắp** (ghi trên ảnh minh họa).
-2. Gắn horn sao cho tư thế cơ khí **giống ảnh nhất**, sau đó vặn vít cố định vào tâm servo.
+2. Gắn horn sao cho tư thế cơ khí **giống ảnh nhất**, sau đó vặn ốc cố định vào tâm servo.
 3. Quay **từ từ** tới MIN và MAX, đối chiếu với ảnh.
 4. Nếu lệch nhiều hoặc bị kẹt: đưa về góc lắp, tháo horn, căn chỉnh rồi gắn lại.
 
@@ -353,7 +353,7 @@ make dev-check
 ### 2️⃣ Nạp firmware và kiểm tra phần cứng
 
 > [!NOTE]
-> **Cần PlatformIO** để nạp firmware — extension **PlatformIO IDE** của VS Code / Cursor đã kèm sẵn,
+> **Cần PlatformIO** để nạp firmware — extension **PlatformIO IDE** của VS Code đã kèm sẵn và chỉ cần tải thêm,
 > không cần cài đặt gì trên host.
 
 ```bash
@@ -455,7 +455,8 @@ Trong một notebook Kaggle (**GPU T4/P100**):
 ```
 <br>
 
-**Chạy sanity check trước** (3 episode; augmentation, dropout, weight decay và early stopping được tắt; mục tiêu `ValMAE < 1.5`)
+**Chạy sanity check trước** augmentation, dropout, weight decay và early stopping được tắt; mục tiêu `ValMAE < 1.5`
+Train trên 3 epidsode gần giống nhau đến khi overfit và deploy thử để test pipeline ổn chưa trước khi thu nhiều episode hơn (có thể bỏ qua bước này)
 <details>
 <summary><b>👉 Lệnh overfit-n (click to expand)</b></summary>
     
@@ -620,7 +621,7 @@ make train
 
 Sau khi huấn luyện, tải `cheap_arm_act.onnx` từ Kaggle và đặt vào `src/vla_arm_nodes/models/cheap_arm_act.onnx`.
 
-Sau đó làm sạch và build lại để chắc chắn file `.onnx` đã có trong workspace:
+Sau đó clean và build lại để chắc chắn file `.onnx` đã có trong workspace:
 
 ```bash
 make clean && make build
@@ -637,7 +638,7 @@ make deploy-check
 
 | Phím | Tác dụng |
 | :-: | :-- |
-| `r` | **Về Home an toàn:** giảm tốc dần về `home_pose`, giữ `home_settle_s` (mặc định `1.0 s`) rồi mới trở lại policy. Nhấn lại `r` để gia hạn. Debounce `0.35 s`. Kết quả suy luận đang xử lý sẽ **bị huỷ** để tránh giật tay. |
+| `r` | **Về Home an toàn:** quay về trạng thái `home_pose`, giữ `home_settle_s` (mặc định `1.0 s`) rồi mới trở lại chạy tự hành. Nhấn lại `r` để gia hạn. Debounce `0.35 s`. Kết quả suy luận đang xử lý sẽ **bị huỷ** để tránh giật tay. |
 | `Ctrl+C` | Dừng node, ghi nốt các frame video còn trong hàng đợi (tối đa `0.45 s`) rồi mới thoát. |
 
 **Ghi hình tự động:** mỗi phiên chạy thật được ghi ra `act_outputs/deploy_videos/deploy_<timestamp>.mp4`
@@ -836,7 +837,7 @@ lúc thu dữ liệu và lúc triển khai**.
 
 > [!IMPORTANT]
 > **Các giá trị cần hiệu chỉnh sau khi calib.** Dải khớp, tư thế Home và `max_step` mỗi tick trong tài liệu này là
-> **giá trị mặc định cho cánh tay của tác giả**.
+> **giá trị mặc định cho cánh tay của tác giả**, có thể bỏ qua điều chỉnh thông số nếu đã lắp robot đúng quy trình hướng dẫn.
 >
 > Cần chạy `make calib` trên cánh tay thực tế và cập nhật `robot_config.json` tương ứng. Calib lưu giới hạn khớp,
 > còn `max_step` do người dùng chọn dựa trên tốc độ servo ở trên (giữ dưới
@@ -986,7 +987,7 @@ người dùng.
 
 > [!WARNING]
 > **An toàn là trách nhiệm của người vận hành.** Đây là dự án giáo dục cho cánh tay servo tự chế;
-> cần cấp nguồn servo bằng nguồn 5 V riêng đủ dòng, giữ GND chung, và không vận hành cánh tay
+> cần cấp nguồn servo bằng nguồn 5V riêng đủ dòng, giữ GND chung, và không vận hành cánh tay
 > không giám sát gần người hoặc vật dễ vỡ.
 
 ---
