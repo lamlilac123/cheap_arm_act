@@ -188,11 +188,10 @@ Khai báo URL luồng một lần trong `src/vla_arm_nodes/config/robot_config.j
 ```
 
 > [!NOTE]
-> `192.168.3.102` là **IP mẫu của tác giả**. Cần thay bằng IP điện thoại đang dùng
-> (xem trong ứng dụng IP Camera Lite). Không cần sửa `Makefile`, `Dockerfile` hay `docker-compose*.yml`
-> — mọi target trong Makefile đều đọc lại file JSON này.
+> `192.168.3.102` là **IP mẫu của tác giả**; cần thay bằng IP điện thoại đang dùng (xem trong ứng dụng IP Camera Lite).
 
-Tất cả target trong Makefile (`make test-hw`, `make calib`, `make collect`, `make deploy`) tự đọc file này, không cần tham số dòng lệnh.
+Mọi target trong Makefile (`make test-hw`, `make calib`, `make collect`, `make deploy`) đều đọc cấu hình này —
+không cần tham số dòng lệnh và không cần sửa `Makefile`, `Dockerfile` hay `docker-compose*.yml`.
 
 **🧪 Khu vực làm việc chuẩn.**
 Đặt cánh tay lên đế bìa carton viền băng dính đen. Nghiêng giá đỡ điện thoại xuống một góc nhỏ để
@@ -206,7 +205,7 @@ quan sát được cả kẹp gắp và vùng đích mà không bị che khuất
 
 > [!IMPORTANT]
 > **Đây là bước quan trọng nhất của toàn bộ dự án.** Gắn lệch góc sẽ khiến khớp bị kẹt hoặc không đủ
-> tầm với; servo SG90 dễ cháy hoặc gãy bánh răng; và dữ liệu thu được sau đó sẽ không còn dùng được
+> tầm với; servo SG90 dễ cháy hoặc gãy bánh răng; và dữ liệu đã thu sẽ bị lệch và không dùng lại được
 > khi lắp lại.
 >
 > **Nguyên tắc:** đưa servo tới góc yêu cầu **trước**, sau đó mới gắn trục quay (horn) và phần gỗ.
@@ -259,7 +258,7 @@ Góc hiện tại được hiển thị trên dòng trạng thái của terminal
 | `H` · `h` | Ghi góc hiện tại làm home **của một khớp** · **của cả 4 khớp** | |
 | `c` | Đo FPS camera IP đang chạy (mặc định 3 s) | Xem `--benchmark-seconds` |
 | `p` | In JSON cấu hình đang nháp (chưa lưu) | Kiểm tra trước khi ghi |
-| `v` / `S` | **Kiểm tra hợp lệ và lưu** `robot_config.json` (atomic) | Có bước xác nhận |
+| `v` / `S` | **Validate và lưu** `robot_config.json` (atomic) | Có bước xác nhận |
 | `?` · `q` | In lại bảng phím · Thoát (không lưu) | |
 
 > **Cảnh báo:**
@@ -342,7 +341,7 @@ flowchart LR
     S1["1️⃣ dev-check"] --> S2["2️⃣ flash + bring-up"] --> S3["3️⃣ collect + convert"] --> S4["4️⃣ overfit + train"] --> S5["5️⃣ deploy-check"]
 ```
 
-### 1️⃣ Kiểm chứng offline *(không cần phần cứng)*
+### 1️⃣ CI / kiểm thử offline *(không cần phần cứng)*
 
 ```bash
 git clone https://github.com/lamlilac123/cheap_arm_act.git
@@ -447,7 +446,7 @@ Trong một notebook Kaggle (**GPU T4/P100**):
 2. Cài các gói bổ sung.
 3. Chạy sanity check, sau đó chạy huấn luyện đầy đủ.
 
-> `--config` là tuỳ chọn trên Kaggle. Nếu không truyền, script đọc giá trị từ `meta/info.json` của dataset
+> `--config` không bắt buộc (optional) trên Kaggle. Nếu không truyền, script đọc giá trị từ `meta/info.json` của dataset
 > (kích thước ảnh, số khớp, `fps`, `chunk_size`, `n_obs_steps`).
 
 **Cài gói bổ sung** *(tạo cell mới và chạy lệnh sau trước tiên)*:
@@ -541,7 +540,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--batch-size` | `16` / tự động (`64` nếu VRAM ≥ 7.5 GB, ngược lại `32`; `32` trên CPU) | `64` | Kích thước mini-batch |
 | `--lr` | `2e-4` | `2e-4` | Learning rate gốc cho Transformer head |
 | `--backbone-lr-scale` | `0.1` | `0.1` | Hệ số nhân tốc độ học cho backbone MobileNetV3-Small |
-| `--warmup-frac` | `0.05` | `0.05` | Tỉ lệ tổng số bước dùng để khởi động (warmup) tốc độ học |
+| `--warmup-frac` | `0.05` | `0.05` | Tỉ lệ tổng số bước dành cho learning rate warmup |
 | `--freeze-backbone-epochs` | `0` (luôn `0` khi overfit) | `3` | Đóng băng toàn bộ backbone trong N epoch đầu |
 | `--train-stride` | `1` | `1` | Bước lấy mẫu frame cho cửa sổ huấn luyện |
 | `--overfit-n` | `0` (huấn luyện đầy đủ) | – | Bước kiểm tra overfit trên N episode cố định (`make overfit` = `3`) |
@@ -562,7 +561,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--kl-warmup-epochs` | `10` / `5` | `12` | Số epoch warmup tuyến tính cho trọng số KL |
 | `--kl-free-bits` | `0.0` | `0.02` | KL divergence tối thiểu cho mỗi không gian ẩn (latent) — free bits |
 | `--horizon-decay` | `0.0` | `0.05` | Suy giảm hàm mũ cho trọng số L1 theo từng bước trong action chunk |
-| `--vel-weight` | `0.25` | `0.05` | Trọng số hàm mất mát L1 làm mượt vận tốc |
+| `--vel-weight` | `0.25` | `0.05` | Trọng số L1 loss cho velocity smoothing |
 | `--freeze-backbone-stages` | `0` (luôn `0` khi overfit) | – | Đóng băng N stage đầu của MobileNetV3 |
 | `--cpu-aug` | tắt | – | Chạy tăng cường dữ liệu trên CPU thay vì GPU |
 | `--no-bn-recalib` | tắt | – | Bỏ qua bước hiệu chuẩn lại BatchNorm sau huấn luyện |
@@ -575,7 +574,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--best-metric` | `val_mae` | `val_mae_near` | Chỉ số chọn `best.pt` (`val_mae`, `val_mae_step0`, `val_mae_near`, `val_rmse`) |
 | `--ema-decay` | `0.995` | `0.995` | Hệ số suy giảm của trọng số trung bình trượt (EMA) |
 | `--eval-source` | `both` | `both` | Bộ trọng số dùng để đánh giá: `both`, `ema` hoặc `raw` |
-| `--patience` | `15` (ép `0` khi overfit) | `15` | Số epoch kiên nhẫn cho early stopping (`0` là tắt) |
+| `--patience` | `15` (ép `0` khi overfit) | `15` | patience cho early stopping — số epoch chờ trước khi dừng sớm; `0` là tắt |
 | `--min-epochs` | `10` | `18` | Số epoch tối thiểu trước khi early stopping có thể kích hoạt |
 | `--max-minutes` | `0.0` (không giới hạn) | – | Giới hạn thời gian chạy (phút); `0` là tắt |
 | `--val-every` | `1` | `1` | Chạy validation mỗi N epoch |
@@ -631,7 +630,7 @@ make clean && make build
 Cuối cùng, kiểm chứng và triển khai model (đảm bảo phần cứng đã được kết nối):
 
 ```bash
-# Gate 3 và 5: kiểm chứng metadata ONNX, p95 <= 100 ms, sau đó chạy vòng điều khiển 25 Hz
+# Gate 3 và 5: verify metadata ONNX, p95 <= 100 ms, sau đó chạy vòng điều khiển 25 Hz
 make deploy-check
 ```
 
@@ -787,9 +786,9 @@ vẫn huấn luyện đúng horizon.
 > để đặt lại `joint_min` / `joint_max`.
 
 > **Lưu ý:**
-> `arm.pwm_min_us`, `arm.pwm_max_us`, `arm.pwm_freq_hz` và `serial.mcu_watchdog_timeout_ms` được kiểm tra hợp lệ trên host
+> `arm.pwm_min_us`, `arm.pwm_max_us`, `arm.pwm_freq_hz` và `serial.mcu_watchdog_timeout_ms` được validate trên host
 > nhưng **không được gửi xuống ESP32**: firmware có hằng số compile-time riêng.
-> Do đó dải xung cần sửa **ở cả hai nơi**: **firmware quyết định xung thực tế**, JSON dùng để host kiểm tra hợp lệ
+> Do đó dải xung cần sửa **ở cả hai nơi**: **firmware quyết định xung thực tế**, JSON dùng để host validate
 > và để `make calib` cùng tài liệu luôn nhất quán.
 
 </details>
