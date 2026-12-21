@@ -1,0 +1,69 @@
+name: Báo lỗi / Bug report
+description: Báo lỗi tái lập được (CI, pipeline dữ liệu, ROS 2 node, firmware, ONNX)
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cảm ơn bạn đã báo lỗi! Vui lòng đọc `CONTRIBUTING.md` trước.
+        **Đừng dán thông tin bí mật** (mật khẩu Wi-Fi, token, IP công khai).
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Khu vực lỗi
+      options:
+        - Offline CI (`make dev-check` / ruff / mypy / pytest)
+        - Dataset (`make collect` / `make recommend` / `make convert-trim`)
+        - Training / ONNX export (`step4_train_act.py`)
+        - Deployment ROS 2 (`make deploy` / `make test-policy`)
+        - Firmware ESP32 (flash, PWM, watchdog, serial)
+        - Camera IP / mạng
+        - Tài liệu (README, hướng dẫn lắp ráp)
+        - Khác
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: Hiện tượng
+      description: Bạn mong đợi gì, thực tế xảy ra gì?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Các bước tái lập
+      placeholder: |
+        1. make hw-prep
+        2. make test-hw
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log / output (đã xoá thông tin nhạy cảm)
+      render: shell
+
+  - type: input
+    id: environment
+    attributes:
+      label: Môi trường
+      description: OS (Ubuntu/WSL 2/macOS), phiên bản Docker, board ESP32, board phiên bản model
+      placeholder: "Ubuntu 24.04 trong WSL 2, Docker 29.8, ESP32 DevKit 30-pin, chunk_size=18"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Xác nhận
+      options:
+        - label: Tôi đã chạy `make ci` (hoặc `make dev-check`) và dán kết quả
+          required: true
+        - label: Tôi đã tìm trong issue cũ và README/Troubleshooting
+          required: true

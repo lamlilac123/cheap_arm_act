@@ -390,7 +390,7 @@ class DataCollectorNode(Node):
 
         self._active_writer = writer
         self._recording = True
-        self._returning_home = False  # Hủy lệnh về home nếu đang chạy dở
+        self._returning_home = False  # Cancel any in-flight 'r' homing on new take
         self._record_start_ts = now
         self._enqueued_frames = 0
         self._dropped_frames = 0

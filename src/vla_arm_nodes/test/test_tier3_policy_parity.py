@@ -68,7 +68,7 @@ def build_synthetic_act_onnx(
     metadata_overrides: dict[str, str] | None = None,
     drop_metadata_keys: set[str] | None = None,
 ) -> Path:
-    """Create a self-contained opset-17 synthetic ONNX graph with all 13 metadata_props."""
+    """Create self-contained opset-17 synthetic ONNX graph with all 13 required metadata_props."""
     used_stats = stats if stats is not None else DEFAULT_TEST_STATS
     if step_offsets is None:
         offsets = (

@@ -43,8 +43,10 @@ _staging/
 **/_staging/
 *.log
 
-# Training checkpoints, exported models & diagnostic media
-act_outputs/
+# Docs media, maintainer notes & training checkpoints
+docs/
+RELEASE_PLAN.md
+act_outputs*/
 *.pt
 *.pth
 *.onnx

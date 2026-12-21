@@ -23,11 +23,12 @@ CONFIG_FILE := src/vla_arm_nodes/config/robot_config.json
 
 EXEC_T       := $(COMPOSE_BASE) exec -T $(SERVICE) $(ENTRYPOINT)
 EXEC_IT      := $(COMPOSE_BASE) exec $(SERVICE) $(ENTRYPOINT)
+EXEC_GPU_T   := $(COMPOSE_GPU) exec -T $(SERVICE) $(ENTRYPOINT)
 
 .PHONY: help up up-hw up-gpu down shell build clean \
 	lint format typecheck test compose-check ci dev-check \
 	hw-prep ensure-hw test-hw calib collect recommend convert-trim verify-data \
-	install-train overfit train test-policy deploy deploy-check
+	install-train install-train-gpu overfit train test-policy deploy deploy-check
 
 
 help: ## Show available targets
@@ -131,6 +132,10 @@ verify-data: ## Re-run dataset integrity, anti-leakage & sanity grid verificatio
 install-train: ## Install PyTorch (CPU) + onnxscript inside container for local training
 	$(EXEC_T) pip install -r requirements-local_train.txt --extra-index-url https://download.pytorch.org/whl/cpu
 
+install-train-gpu: ## Start GPU overlay and install PyTorch (CUDA 12.1) + onnxscript for local training
+	$(COMPOSE_GPU) up -d --build
+	$(EXEC_GPU_T) python3 -m pip install -r requirements-local_train.txt --extra-index-url https://download.pytorch.org/whl/cu121
+
 overfit: ## Gate 2c: Overfit-N sanity gate on 3 episodes (target: ValMAE < 1.5 deg)
 	@near_k=$$(python3 -c "import json; c=json.load(open('$(CONFIG_FILE)'))['control']; print(c.get('exec_chunk_steps') or 11)"); \
 	echo "[INFO] Running train with near_k=$$near_k"; \
@@ -184,7 +189,7 @@ train: ## Run full AMP + EMA ACT training and self-contained ONNX export
 		--save-every 5 \
 		--seed 42
 
-test-policy: ## Gate 3: Validate ONNX metadata, numerical parity & CPU p95 <= 30ms latency
+test-policy: ## Gate 3: Validate ONNX metadata, numerical parity & CPU p95 <= 100ms latency
 	$(EXEC_T) python3 scripts/step5_test_policy.py
 
 deploy: ensure-hw ## Launch autonomous 25Hz VLA control loop (uses camera.source from robot_config.json)
