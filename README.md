@@ -23,6 +23,7 @@
 [**Wiring**](#-hardware-wiring-camera--workspace) ·
 [**Lắp ráp**](#-lắp-ráp-cánh-tay) ·
 [**Quickstart**](#-quickstart) ·
+[**Make targets**](#-make-targets-reference) ·
 [**Training**](#-training-on-kaggle-recommended) ·
 [**Contracts**](#-interface-contracts) ·
 [**Gates**](#-acceptance-gates--benchmarks)
@@ -231,6 +232,26 @@ make calib
 
 Góc hiện tại hiển thị trên dòng trạng thái của terminal (chú ý đúng khớp và góc).
 
+**Các phím khác của `make calib`** (in ra bằng cách bấm `?` bất cứ lúc nào):
+
+| Phím | Tác dụng | Ghi chú |
+| :-: | :-- | :-- |
+| `1` `2` `3` `4` | Chọn khớp đang làm việc | Mọi lệnh dưới đây chỉ tác động khớp đang chọn |
+| `+` / `=` · `-` | Tăng / giảm `max_step_per_tick` của khớp (1°/tick) | Không vượt giới hạn vật lý `floor(600/fps)` |
+| `[` · `]` | Ghi góc hiện tại làm `joint_min` · `joint_max` | Tự nới/kéo `home_pose` nếu nằm ngoài |
+| `H` · `h` | Ghi góc hiện tại làm home **của một khớp** · **của cả 4 khớp** | |
+| `r` | Về Home (giữ nguyên giới hạn) | |
+| `c` | Benchmark FPS camera IP đang chạy (mặc định 3 s) | Xem `--benchmark-seconds` |
+| `p` | In JSON config đang nháp (chưa lưu) | Để kiểm tra trước khi ghi |
+| `v` / `S` | **Validate + lưu** `robot_config.json` (atomic) | Hỏi xác nhận |
+| `?` | In lại banner + bảng phím | |
+| `q` | Thoát (không lưu) | |
+
+> [!WARNING]
+> `[` `]` `H` `h` `+` `-` **sửa config đang nháp**; chỉ khi bấm `v`/`S` mới ghi ra `robot_config.json`.
+> Sau khi lưu, **phải `(cd firmware && pio run -t upload)`** nếu bạn **nới rộng** `joint_min`/`joint_max`
+> (xem callout *Đổi dải xung PWM* / *Firmware clamp cứng* ở Configuration Cheat-Sheet).
+
 **Chiều đúng khi tăng góc:**
 
 * **Base:** xoay ngược chiều kim đồng hồ (nhìn từ trên xuống và từ sau ra trước).
@@ -353,6 +374,17 @@ make calib
 | `j` / `l` | Gripper `+5°` / `-5°` |
 | `Enter` / `Space` | Start / Stop episode recording (atomic `_staging/`) |
 | `r` / `q` | Return to Home pose / Quit cleanly |
+
+> [!IMPORTANT]
+> **Luồng lưu episode** (2 prompt sau khi bấm dừng):
+> 1. `Save this take to dataset_raw? [y/N]` → `y` mới chuyển từ `dataset_raw/_staging/` sang
+>    `dataset_raw/take_XXX/`; `n` là **xoá sạch**.
+> 2. `Type 1/2/3` → ghi vào `take_XXX/mode.txt`: `1 = standard` (làm đúng), `2 = recover`
+>    (gỡ lỗi/cứu vật), `3 = dagger` (làm lại sau khi bị kẹt).
+>
+> `mode.txt` **quyết định stratified split** trong `make convert-trim`: mỗi mode được chia
+> `80/10/10` riêng, nên hãy gán đúng — đừng để hết là `standard`.
+> Phím `r` (homing) **bị vô hiệu khi đang ghi** để không làm hỏng episode.
 
 ```bash
 # Record >= 12-15 bottle-cap pick-and-place episodes @ 25 Hz into dataset_raw/
@@ -581,6 +613,74 @@ Finally, verify and deploy your model (making sure that your hardwares are attac
 make deploy-check
 ```
 
+#### 🎥 Phím & ghi hình khi deploy
+
+| Phím | Tác dụng |
+| :-: | :-- |
+| `r` | **Về Home an toàn**: hãm dần về `home_pose`, giữ `home_settle_s` (mặc định `1.0 s`) rồi mới quay lại policy. Bấm lại `r` để gia hạn. Debounce `0.35 s`. Kết quả inference đang bay sẽ **bị huỷ** để không giật tay. |
+| `Ctrl+C` | Dừng node, đẩy nốt frame video còn trong hàng đợi rồi mới thoát (drain tối đa `0.45 s`). |
+
+**Ghi hình tự động:** khi chạy thật (`make deploy`, có camera), node **tự ghi** toàn bộ phiên ra
+`act_outputs/deploy_videos/deploy_<timestamp>.mp4` + sidecar `.json` cùng tên (target/effective fps,
+frames_written, dropped_frames, `hold_transitions`, `home_triggers`, codec, model_path, started/ended).
+Video được ghi **bất đồng bộ** (thread riêng, buffer có hạn) nên **không** làm rớt nhịp 25 Hz.
+
+Tắt ghi hình bất cứ lúc nào bằng `ros2 param set` (ví dụ dưới). Nếu ổ đĩa còn **< 50 MB trống**, ghi hình tự dừng.
+
+| ROS 2 param (node `vla_inference_node`) | Default | Ý nghĩa |
+| :-- | :-- | :-- |
+| `record_video` | `true` khi chạy thật | Bật/tắt ghi video |
+| `video_dir` | `act_outputs/deploy_videos` | Thư mục đầu ra |
+| `video_overlay` | `true` | Vẽ overlay (góc khớp, latency, mode) lên frame |
+| `video_codec` | `auto` | `auto` → `mp4v` → `avc1` → `MJPG` (fallback an toàn cho Docker headless) |
+| `enable_home_hotkey` | `true` khi chạy thật | Bật phím `r` (cần TTY) |
+| `home_settle_s` | `1.0` | Thời gian giữ ở Home trước khi chạy tiếp |
+
+```bash
+# Ví dụ tắt ghi hình cho phiên benchmark
+ros2 launch vla_arm_nodes deploy.launch.py
+# rồi ở terminal khác:
+ros2 param set /vla_inference_node record_video false
+```
+
+---
+
+## 🧰 Make Targets Reference
+
+Toàn bộ workflow chạy qua `make` (không cần nhớ lệnh `docker compose` nào).
+Cột **HW** = có cần ESP32 + camera thật không.
+
+| Target | Việc nó làm | HW |
+| :-- | :-- | :-: |
+| `make help` | Liệt kê mọi target (mặc định) | – |
+| `make up` · `make down` | Bật / tắt container dev offline | – |
+| `make up-hw` · `make hw-prep` | Bật container **có ESP32 + host network** (kiểm tra `/dev/ttyUSB0`, quyền `dialout`) | 🔌 |
+| `make up-gpu` | Bật container có NVIDIA GPU overlay (train local) | – |
+| `make shell` | Bash trong container | – |
+| `make build` · `make clean` | `colcon build` gói ROS 2 · xoá `build/ install/ log/` + cache test | – |
+| `make compose-check` | Validate 3 file compose | – |
+| `make lint` · `make format` | `ruff check` + `ruff format --check` · tự sửa format | – |
+| `make typecheck` | `mypy` trên `src/` + `scripts/` | – |
+| `make test` | 4-tier pytest + coverage ≥ 75 % | – |
+| `make ci` | compose-check + lint + typecheck + test | – |
+| `make dev-check` | **Gate 1**: up + build + ci (offline, không cần phần cứng) | – |
+| `make ensure-hw` | Tự bật overlay phần cứng nếu chưa có | 🔌 |
+| `make test-hw` | **Gate 2a**: CRC-8 serial + 4 servo + camera FPS | 🔌 |
+| `make calib` | **Gate 2b**: calib 25 Hz tương tác, lưu `robot_config.json` | 🔌 |
+| `make collect` | Teleop + thu episode vào `dataset_raw/` | 🔌 |
+| `make recommend` | Phân tích `dataset_raw/`, gợi ý `chunk_size` / `exec_chunk_steps` / `max_idle_run` | – |
+| `make convert-trim` | Raw → LeRobot v2.1 + trim idle + `--verify` | – |
+| `make verify-data` | Chỉ chạy lại audit dataset (`--verify-only`) | – |
+| `make install-train` | Cài torch (CPU) + onnxscript trong container | – |
+| `make overfit` | **Gate 2c**: overfit 3 episode (`ValMAE < 1.5°`) | – |
+| `make train` | Train full AMP + EMA → `cheap_arm_act.onnx` | – |
+| `make test-policy` | **Gate 3**: ONNX metadata + zero-alloc + p95 ≤ 100 ms | – |
+| `make deploy` | Chạy vòng điều khiển tự chủ 25 Hz | 🔌 |
+| `make deploy-check` | **Gate 5**: `test-policy` rồi `deploy` | 🔌 |
+
+> [!TIP]
+> Port serial khác? `SERIAL_PORT=/dev/ttyACM0 make test-hw` — dùng **cùng giá trị** cho mọi lệnh trong phiên.
+
 ---
 
 ## 🛠️ Configuration Cheat-Sheet
@@ -749,21 +849,53 @@ It reduces the mismatch rather than removing it, so **keep the pads' thickness c
 
 ```text
 cheap_arm_act/
-├── project_blueprint.txt        # Locked Master System Blueprint (SSOT)
-├── README.md                    # Community "Intro to Low-Cost VLA" guide & architecture docs
-├── Dockerfile                   # Multi-stage ROS 2 Humble image (base/dev/builder/runtime)
-├── docker-compose.yml           # Offline Dev & CI stack (service: vla_arm)
-├── docker-compose.hw.yml        # Hardware overlay (/dev/ttyUSB0, host network for IP camera)
+├── README.md                    # Hướng dẫn cộng đồng + kiến trúc (bilingual EN/VI)
+├── Makefile                     # Zero-flag workflow automation (29 target, xem `make help`)
+├── Dockerfile                   # Multi-stage ROS 2 Humble (base → dev / builder → runtime)
+├── docker-compose.yml           # Offline dev & CI stack (service: vla_arm)
+├── docker-compose.hw.yml        # Hardware overlay (/dev/ttyUSB0, host network cho IP camera)
 ├── docker-compose.gpu.yml       # Optional NVIDIA GPU overlay
-├── Makefile                     # Zero-flag workflow automation
-├── requirements.txt             # Pinned Python dependencies
-├── .github/workflows/ci.yml     # Automated GitHub Actions offline CI
+├── requirements.txt             # Deps runtime + test (pinned)
+├── requirements-local_train.txt # Thêm torch CPU + onnxscript cho train local
+├── pyproject.toml               # pytest/coverage/ruff config
+├── project_blueprint.txt        # SSOT thiết kế — chỉ dành cho maintainer
+├── .github/workflows/ci.yml     # GitHub Actions: compose-check + ruff + mypy + 4-tier pytest
+│
+├── docs/                        # Ảnh/GIF cho README
+│   ├── demo.gif                 #   demo chạy thật
+│   └── assembly/*.jpg           #   ảnh minh họa lắp ráp (base/shoulder/elbow/gripper)
+│
 ├── firmware/                    # Pure ESP-IDF / FreeRTOS ESP32 firmware
-│                                #   (platformio.ini, main.cpp, src/CMakeLists.txt)
-├── scripts/                     # Bring-up, calibration, dataset conversion, training & policy test
-└── src/vla_arm_nodes/           # ROS 2 package
-                                 #   (hexagonal core, nodes, launch, config & 4-tier tests)
+│   ├── platformio.ini           #   board esp32dev, framework espidf
+│   ├── sdkconfig.esp32dev       #   ESP-IDF config được track để tái lập build
+│   ├── main.cpp                 #   LEDC PWM + CRC-8 parser + watchdog
+│   └── CMakeLists.txt, src/
+│
+├── scripts/                     # Toàn bộ pipeline (chạy trong container)
+│   ├── step1_test_hardware.py   #   Gate 2a: serial + servo + camera
+│   ├── step2_calib_hardware.py  #   Gate 2b: calib tương tác 25 Hz
+│   ├── step3_0_analyze_raw_data.py #  `make recommend`
+│   ├── step3_convert_lerobot.py #   LeRobot v2.1 + train-only stats + audit
+│   ├── step4_train_act.py       #   ACT training + export ONNX
+│   └── step5_test_policy.py     #   Gate 3: ONNX promotion gate
+│
+└── src/vla_arm_nodes/           # ROS 2 package (ament_python)
+    ├── config/robot_config.json #   ⭐ Single Source of Truth
+    ├── models/                  #   đặt cheap_arm_act.onnx ở đây (không commit)
+    ├── launch/                  #   collect.launch.py, deploy.launch.py
+    ├── vla_arm_nodes/           #   hexagonal core + 3 node ROS 2
+    │   ├── config_schema.py     #     Pydantic schema (zero rclpy)
+    │   ├── protocol.py          #     CRC-8 wire protocol
+    │   ├── arm_controller.py    #     velocity/bounds clamp
+    │   ├── policy_runner.py     #     ONNX Runtime zero-alloc
+    │   ├── ports.py, adapters.py#     hexagonal ports & adapters
+    │   └── *_node.py            #     data_collector / mcu_writer / vla_inference
+    └── test/                    #   4-tier offline tests (tier1-4)
 ```
+
+> [!NOTE]
+> Thư mục **không** có trong git (đã `.gitignore`): `dataset_raw/`, `lerobot_dataset/`,
+> `act_outputs/`, `runs/`, `build/`, `install/`, `log/`, `*.onnx`, `*.pt`.
 
 ---
 
