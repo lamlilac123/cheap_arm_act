@@ -316,6 +316,10 @@ make dev-check
 
 ### 2️⃣ Firmware flash & hardware bring-up
 
+> [!NOTE]
+> **Cần PlatformIO** để flash: `pip install platformio` (CLI) hoặc extension *PlatformIO IDE* trong VSCode.
+> Kiểm tra bằng `pio --version`. Board đã cấu hình sẵn trong `firmware/platformio.ini` (`esp32dev`, framework `espidf`).
+
 ```bash
 # Flash the pure ESP-IDF/FreeRTOS firmware to the ESP32
 (cd firmware && pio run -t upload)
@@ -383,7 +387,14 @@ make convert-trim
 
 ## 💻 Local Training 
 
+> [!IMPORTANT]
+> **Chạy `make install-train` trước**, nếu không sẽ báo `ModuleNotFoundError: torch`.
+> Lệnh này cài PyTorch (CPU wheel) + `onnxscript` **trong container** (không đụng host), chỉ cần 1 lần.
+
 ```bash
+# Cài PyTorch (CPU) + onnxscript trong container — chỉ cần 1 lần
+make install-train
+
 # Gate 2: overfit 3 fixed episodes (must reach ValMAE < 1.5 deg)
 make overfit
 
@@ -391,13 +402,18 @@ make overfit
 make train
 ```
 
+> [!TIP]
+> CPU train **rất chậm** (`make overfit` vài chục phút). Có GPU NVIDIA? Dùng `make up-gpu` rồi cài
+> torch bản CUDA (sửa `requirements-local_train.txt` bỏ `--extra-index-url .../whl/cpu`) — hoặc nhanh nhất
+> là train trên **Kaggle** như mục dưới.
+
 ---
 
 ## ☁️ Training on Kaggle (Recommended)
 
 In a Kaggle notebook (**GPU T4/P100**):
 
-1. Upload `step4_train_act.py` and your `lerobot_dataset/` (from `make convert`) as a **Kaggle Dataset**.
+1. Upload `step4_train_act.py` and your `lerobot_dataset/` (from `make convert-trim`) as a **Kaggle Dataset**.
 2. Install the extra packages.
 3. Run the sanity gate, then the full training run.
 
@@ -477,43 +493,72 @@ NEAR_K=11                                                 # đổi thành giá t
 <summary><b>📋 All training flags</b> (click to expand)</summary>
 <br>
 
+**Đọc bảng này thế nào:** cột *Default* = giá trị thật trong `argparse` của `step4_train_act.py`.
+Ký hiệu `a` / `b` = **`a` khi `--overfit-n > 0`** (sanity gate) / **`b` khi train full**.
+Cột *Current Run* = bộ tham số đang dùng cho model trong repo (`make train` cũng dùng đúng bộ này).
+
+**① I/O & lịch train**
+
 | Flag | Default | Current Run | Meaning |
 | :--- | :--- | :--- | :--- |
-| `--dataset-dir` | Required | `.../trim4-full/lerobot_dataset` | Path to converted LeRobot dataset directory |
-| `--output-dir` | Required | `/kaggle/working/act_outputs_trim4_34k` | Output folder for checkpoints, stats, and logs |
-| `--onnx-out` | Required | `/kaggle/working/cheap_arm_act_trim4_34k.onnx` | Output path for exported ONNX model |
+| `--config` | auto (`VLA_ARM_CONFIG_PATH` → repo JSON) | – | Path to `robot_config.json`; on Kaggle without it, falls back to `lerobot_dataset/meta/info.json` |
+| `--dataset-dir` | `control.lerobot_dataset_dir` (`lerobot_dataset`) | `.../trim4-full/lerobot_dataset` | Path to converted LeRobot dataset directory |
+| `--output-dir` | `act_outputs` | `/kaggle/working/act_outputs_trim4_34k` | Output folder for checkpoints, stats, and logs |
+| `--onnx-out` | `control.model_path` (`src/vla_arm_nodes/models/cheap_arm_act.onnx`) | `/kaggle/working/cheap_arm_act_trim4_34k.onnx` | Output path for exported ONNX model |
 | `--visuals-dir` | `runs/visuals` | `/kaggle/working/runs/visuals_trim4_34k` | Output folder for learning curves and trajectory plots |
-| `--cache-in-ram` | `False` | `True` | Preload all frames into a single contiguous `uint8` RAM buffer |
-| `--epochs` | Required | `55` | Total number of training epochs |
-| `--batch-size` | Auto (`16` overfit / `64` or `32` full) | `64` | Mini-batch size (auto-selected from VRAM in full mode) |
+| `--cache-in-ram` | off | on | Preload all frames into a single contiguous `uint8` RAM buffer |
+| `--epochs` | `240` / `60` | `55` | Total number of training epochs |
+| `--batch-size` | `16` / auto (`64` if VRAM ≥ 7.5 GB, else `32`; `32` on CPU) | `64` | Mini-batch size |
 | `--lr` | `2e-4` | `2e-4` | Base learning rate for Transformer head |
 | `--backbone-lr-scale` | `0.1` | `0.1` | LR multiplier for MobileNetV3-Small backbone |
 | `--warmup-frac` | `0.05` | `0.05` | Fraction of total steps used for LR warmup |
-| `--freeze-backbone-epochs` | `0` | `3` | Freeze entire backbone for the first N epochs (full mode only) |
+| `--freeze-backbone-epochs` | `0` (always `0` in overfit) | `3` | Freeze entire backbone for the first N epochs |
 | `--train-stride` | `1` | `1` | Frame sampling stride for training windows |
-| `--dropout` | `0.0` (overfit) / `0.25` (full) | `0.20` | Transformer dropout probability |
-| `--token-dropout` | `0.0` (overfit) / `0.10` (full) | `0.08` | Spatial visual token dropout during training |
-| `--drop-path` | `0.0` (overfit) / `0.10` (full) | `0.08` | Stochastic depth drop probability |
-| `--weight-decay` | `0.0` (overfit) / `0.05` (full) | `0.03` | AdamW weight decay (excludes bias/norm/embed/pos) |
-| `--state-noise-std` | `0.0` (overfit) / `0.02` (full) | `0.03` | Gaussian noise added to normalized `observation.state` |
-| `--jitter-frac` | `0.01` | `0.01` | Color/visual jitter augmentation fraction |
+| `--overfit-n` | `0` (full run) | – | Overfit sanity gate on N fixed episodes (`make overfit` = `3`) |
+| `--seed` | `42` | `42` | Random seed for reproducibility |
+
+**② Regularization & augmentation**
+
+| Flag | Default | Current Run | Meaning |
+| :--- | :--- | :--- | :--- |
+| `--dropout` | `0.0` / `0.25` | `0.20` | Transformer dropout probability |
+| `--token-dropout` | `0.0` / `0.10` | `0.08` | Spatial visual token dropout during training |
+| `--drop-path` | `0.0` / `0.10` | `0.08` | Stochastic depth drop probability |
+| `--weight-decay` | `0.0` / `0.05` | `0.03` | AdamW weight decay (excludes bias/norm/embed/pos) |
+| `--state-noise-std` | `0.02` (forced `0` in overfit) | `0.03` | Gaussian noise added to normalized `observation.state` |
+| `--jitter-frac` | `0.02` | `0.01` | Color/visual jitter augmentation fraction |
 | `--cutout-prob` | `0.25` | `0.20` | Probability of GPU micro-cutout augmentation |
-| `--kl-weight` | `1.0` (overfit) / `10.0` (full) | `1.0` | Target CVAE KL divergence weight |
-| `--kl-warmup-epochs` | `10` (overfit) / `5` (full) | `12` | Epochs to linearly warm up KL weight |
-| `--kl-free-bits` | `0.02` | `0.02` | Minimum KL divergence per latent dimension (free bits) |
+| `--kl-weight` | `1.0` / `10.0` | `1.0` | Target CVAE KL divergence weight |
+| `--kl-warmup-epochs` | `10` / `5` | `12` | Epochs to linearly warm up KL weight |
+| `--kl-free-bits` | `0.0` | `0.02` | Minimum KL divergence per latent dimension (free bits) |
 | `--horizon-decay` | `0.0` | `0.05` | Exponential decay weighting for L1 loss across action chunk |
-| `--vel-weight` | `0.05` | `0.05` | Velocity L1 smoothness loss weight |
-| `--near-k` | `10` | `11` | Number of leading chunk steps used to compute `val_mae_near` |
-| `--best-metric` | `val_mae_near` | `val_mae_near` | Metric used to select `best.pt` |
+| `--vel-weight` | `0.25` | `0.05` | Velocity L1 smoothness loss weight |
+| `--freeze-backbone-stages` | `0` (always `0` in overfit) | – | Freeze the first N MobileNetV3 stages |
+| `--cpu-aug` | off | – | Run augmentation on CPU instead of the GPU |
+| `--no-bn-recalib` | off | – | Skip the post-training BatchNorm recalibration pass |
+
+**③ Metrics, checkpoints & resume**
+
+| Flag | Default | Current Run | Meaning |
+| :--- | :--- | :--- | :--- |
+| `--near-k` | `5` | `11` | Number of leading chunk steps used to compute `val_mae_near` |
+| `--best-metric` | `val_mae` | `val_mae_near` | Metric used to select `best.pt` (`val_mae`, `val_mae_step0`, `val_mae_near`, `val_rmse`) |
 | `--ema-decay` | `0.995` | `0.995` | Exponential moving average decay for shadow weights |
 | `--eval-source` | `both` | `both` | Which weights to evaluate: `both`, `ema`, or `raw` |
-| `--patience` | `0` (overfit) / `15` (full) | `15` | Early stopping patience in epochs (`0` disables) |
+| `--patience` | `15` (forced `0` in overfit) | `15` | Early stopping patience in epochs (`0` disables) |
 | `--min-epochs` | `10` | `18` | Minimum epochs before early stopping can trigger |
+| `--max-minutes` | `0.0` (no limit) | – | Wall-clock budget in minutes; `0` disables |
 | `--val-every` | `1` | `1` | Run validation every N epochs |
 | `--log-every` | `5` | `1` | Print training log line every N epochs |
 | `--viz-every` | `10` | `5` | Save trajectory/curve plots every N epochs |
+| `--viz-samples` | `2` | `2` | Number of validation episodes plotted per visual |
+| `--viz-min-gap` | `3` | `3` | Minimum frame gap between plotted chunk steps |
 | `--save-every` | `10` | `5` | Save resumable `last.pt` checkpoint every N epochs |
-| `--seed` | `42` | `42` | Random seed for reproducibility |
+| `--num-workers` | auto (RAM-aware) | – | DataLoader worker count |
+| `--compile` | off | – | `torch.compile` the policy (slower first epoch) |
+| `--resume` | – | – | Resume from a `last.pt` / `best.pt` checkpoint |
+| `--extra-epochs` | `0` | – | Add N more epochs on top of the checkpoint's schedule |
+| `--reset-optimizer` / `--reset-lr` / `--reset-patience` | off | – | Resume controls: drop optimizer state / LR schedule / early-stop counter |
 
 </details>
 <br>
