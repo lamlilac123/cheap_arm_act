@@ -2,9 +2,10 @@
 
 # 🦾 `cheap_arm_act`
 
-### Learn Vision-Language-Action robotics for **under $15**
+### Học Vision-Language-Action (VLA) với chi phí **dưới 15 USD**
 
-**An ultra-low-cost, reproducible, production-engineered introduction to<br>Vision-Language-Action (VLA) and Action Chunking with Transformers (ACT).**
+**Dự án nhập môn Vision-Language-Action và Action Chunking with Transformers (ACT)<br>
+chi phí thấp, tái lập được, kỹ thuật ở mức production.**
 
 <br>
 
@@ -19,15 +20,15 @@
 
 <br>
 
-[**Architecture**](#-system-architecture) ·
-[**Bill of Materials**](#-bill-of-materials--15) ·
-[**Wiring**](#-hardware-wiring-camera--workspace) ·
+[**Kiến trúc**](#-kiến-trúc-hệ-thống) ·
+[**Linh kiện**](#-danh-mục-linh-kiện-dưới-15-usd) ·
+[**Đấu dây**](#-đấu-dây-camera-và-không-gian-làm-việc) ·
 [**Lắp ráp**](#-lắp-ráp-cánh-tay) ·
-[**Quickstart**](#-quickstart) ·
-[**Make targets**](#-make-targets-reference) ·
-[**Training**](#-training-on-kaggle-recommended) ·
-[**Contracts**](#-interface-contracts) ·
-[**Gates**](#-acceptance-gates--benchmarks)
+[**Bắt đầu nhanh**](#-bắt-đầu-nhanh) ·
+[**Lệnh make**](#-danh-sách-lệnh-make) ·
+[**Huấn luyện**](#-huấn-luyện-trên-kaggle-khuyến-nghị) ·
+[**Hợp đồng giao diện**](#-hợp-đồng-giao-diện) ·
+[**Cổng nghiệm thu**](#-cổng-nghiệm-thu)
 
 </div>
 
@@ -35,26 +36,27 @@
 
 ---
 
-## ✨ Highlights
+## ✨ Điểm nổi bật
 
-Train an end-to-end visuomotor policy on a **free Kaggle GPU**, then deploy it inside a deterministic **25 Hz** ROS 2 control loop on a **standard laptop CPU**.
+Huấn luyện một policy thị giác–vận động (visuomotor) đầu-cuối trên **GPU Kaggle miễn phí**, sau đó
+triển khai trong vòng điều khiển ROS 2 tất định **25 Hz** trên **CPU laptop thông thường**.
 
 | | |
 | :-- | :-- |
-| 🧠 **Policy** | ACT: MobileNetV3-Small + CVAE + Transformer, exported as one self-contained ONNX |
-| ⏱️ **Real-time** | `25.0 Hz` loop (`40.0 ms` period) · async ONNX inference `~25 ms` on CPU (gate: p95 `<= 100 ms`) |
-| 🦾 **Robot** | DIY laser-cut wooden 4-DOF arm with SG90 servos |
-| 🔌 **Link** | CRC-8 protected binary serial to a pure **ESP-IDF / FreeRTOS** ESP32 controller |
-| 👁️ **Vision** | A smartphone running **IP Camera Lite** is the only sensor |
-| 🛡️ **Safety** | Dual-side defense-in-depth (host + MCU watchdogs) |
+| 🧠 **Policy** | ACT: MobileNetV3-Small + CVAE + Transformer, xuất thành một file ONNX tự chứa |
+| ⏱️ **Thời gian thực** | Vòng lặp `25.0 Hz` (chu kỳ `40.0 ms`) · suy luận ONNX bất đồng bộ `~25 ms` trên CPU (ngưỡng: p95 `<= 100 ms`) |
+| 🦾 **Robot** | Cánh tay 4 bậc tự do bằng gỗ cắt laser, servo SG90 |
+| 🔌 **Đường truyền** | Giao thức nhị phân có CRC-8 tới vi điều khiển ESP32 thuần **ESP-IDF / FreeRTOS** |
+| 👁️ **Thị giác** | Điện thoại chạy **IP Camera Lite** là cảm biến duy nhất |
+| 🛡️ **An toàn** | Phòng thủ nhiều lớp ở cả hai phía (host + watchdog trên MCU) |
 
 ---
 
-## 🏗️ System Architecture
+## 🏗️ Kiến trúc hệ thống
 
-The system has three pipelines: *(A)* collect data, *(B)* convert, train and export, *(C)* verify and run autonomously.
+Hệ thống gồm ba pipeline: *(A)* thu thập dữ liệu, *(B)* chuyển đổi – huấn luyện – xuất model, *(C)* kiểm chứng và chạy tự hành.
 
-### (A) Teleop Data Collection · `make collect`
+### (A) Thu thập dữ liệu teleop · `make collect`
 
 ```mermaid
 flowchart LR
@@ -67,7 +69,7 @@ flowchart LR
     MCU -- "6-byte CRC-8<br/>Serial @ 115200 baud" --> ESP["🔧 ESP32 Core 1<br/>LEDC PWM → 4x SG90"]
 ```
 
-### (B) Leakage-Free Training & Export · `make recommend` → `make convert-trim` → `step4_train_act.py`
+### (B) Chuyển đổi, huấn luyện và xuất model · `make recommend` → `make convert-trim` → `step4_train_act.py`
 
 ```mermaid
 flowchart LR
@@ -78,7 +80,7 @@ flowchart LR
     E --> F["📦 cheap_arm_act.onnx<br/>single file,<br/>embedded stats"]
 ```
 
-## (C) Real-Time Autonomous Edge Deployment · `make deploy-check`
+### (C) Triển khai biên thời gian thực · `make deploy-check`
 
 ```mermaid
 flowchart TB
@@ -91,89 +93,93 @@ flowchart TB
     MCU --> ESP["🔧 ESP32 Core 1<br/>500 ms WDT"]
 ```
 
-### 🧱 Key Engineering Pillars
+### 🧱 Trụ cột thiết kế
 
 <table>
 <tr>
 <td width="33%" valign="top">
 
-**🔷 Hexagonal Architecture**<br>
+**🔷 Kiến trúc hexagonal**<br>
 *(Ports & Adapters)*
 
-Core modules (`config_schema.py`, `protocol.py`, `arm_controller.py`, `policy_runner.py`) have **zero imports** of `rclpy`, `serial`, `cv2.imshow`, or `torch`, enabling 100% offline deterministic testing.
+Các module lõi (`config_schema.py`, `protocol.py`, `arm_controller.py`, `policy_runner.py`) **không import** `rclpy`, `serial`, `cv2.imshow` hay `torch`, nhờ đó kiểm thử offline hoàn toàn và tất định.
 
 </td>
 <td width="33%" valign="top">
 
-**🛡️ Dual-Side Safety**<br>
+**🛡️ An toàn hai phía**<br>
 *(Defense-in-depth)*
 
-Host **and** MCU each enforce their own limits and watchdogs, so a failure on either side leaves the arm in a safe state. Details below.
+Host **và** MCU đều tự áp giới hạn và watchdog riêng, nên khi một phía gặp sự cố thì cánh tay vẫn ở trạng thái an toàn.
 
 </td>
 <td width="33%" valign="top">
 
-**🎯 Zero Train-Serve Skew**
+**🎯 Không lệch train–serve**
 
-Normalization statistics (`state_mean/std`, `action_mean/std`) and input geometry (`352x288`, `RGB`) are computed **only** on the training split and embedded into ONNX `metadata_props`.
+Thống kê chuẩn hoá (`state_mean/std`, `action_mean/std`) và hình học đầu vào (`352x288`, `RGB`) chỉ tính trên tập train và được nhúng vào `metadata_props` của ONNX.
 
 </td>
 </tr>
 </table>
 
-| Layer | Protections |
+| Lớp | Cơ chế bảo vệ |
 | :-- | :-- |
-| 🖥️ **Host** | Per-tick velocity clamp (`[10, 10, 10, 10]` deg/tick) · workspace bounds clamp · `NaN`/`Inf` rejection · `3.0 s` startup grace · `1.2 s` camera / `1.0 s` AI watchdogs (`hold_position()`) · `150 ms` keepalive heartbeat |
-| 🔧 **MCU (ESP32)** | Pure **ESP-IDF HAL + FreeRTOS** task pinned to Core 1 · 14-bit LEDC PWM (`50 Hz`, `500–2500 us`) · CRC-8 sliding-window `0xAA` resync · `500 ms` hardware watchdog that **freezes the current PWM duty** (never snaps to `0 deg`) and blinks `GPIO_NUM_2` at `5 Hz` |
+| 🖥️ **Host** | Giới hạn tốc độ mỗi tick (`[10, 10, 10, 10]` deg/tick) · clamp theo không gian làm việc · loại bỏ `NaN`/`Inf` · grace khởi động `3.0 s` · watchdog camera `1.2 s` / AI `1.0 s` (`hold_position()`) · heartbeat `150 ms` |
+| 🔧 **MCU (ESP32)** | HAL thuần **ESP-IDF + FreeRTOS**, task ghim Core 1 · LEDC 14-bit (`50 Hz`, `500–2500 us`) · tái đồng bộ cửa sổ trượt `0xAA` theo CRC-8 · watchdog phần cứng `500 ms` **giữ nguyên duty PWM hiện tại** (không nhảy về `0°`) và nháy `GPIO_NUM_2` ở `5 Hz` |
 
 ---
 
-## 🧾 Bill of Materials (< $15)
+## 🧾 Danh mục linh kiện (dưới 15 USD)
 
-| Component | Specification | Qty | Est. Cost (USD / VND) |
+| Linh kiện | Thông số | SL | Chi phí dự kiến (USD / VND) |
 | :-- | :-- | :-: | --: |
-| **Microcontroller** | 30-pin ESP32 DevKit (`esp32dev`, USB-UART bridge) | 1 | ~$2.60 (`65k`) |
-| **Expansion Board** | 30-pin ESP32 Screw/Pin Terminal Expansion Shield | 1 | ~$2.00 (`50k`) |
-| **Actuators** | Micro Servo SG90 9g 180-deg (`4.8V-5V`, `1.8 kg·cm`, `600 deg/s`) | 4 | ~$4.80 (`120k`) |
-| **4-DOF Arm Kit** | Off-the-shelf laser-cut wooden 4-DOF manipulator kit | 1 | ~$2.80 (`70k`) |
-| **Camera Mount** | Off-the-shelf phone stand | 1 | ~$0.40 (`10k`) |
-| **Vision Sensor** | Existing iOS/Android smartphone running **IP Camera Lite** | 1 | $0 |
-| **Total** | | | **~$12.60 (`~315k VND`)** |
+| **Vi điều khiển** | ESP32 DevKit 30 chân (`esp32dev`, cầu USB-UART) | 1 | ~$2.60 (`65k`) |
+| **Board mở rộng** | Shield 30 chân cho ESP32 (terminal vít/chân cắm) | 1 | ~$2.00 (`50k`) |
+| **Cơ cấu chấp hành** | Servo micro SG90 9g 180° (`4.8V-5V`, `1.8 kg·cm`, `600 deg/s`) | 4 | ~$4.80 (`120k`) |
+| **Kit tay 4-DOF** | Kit tay gắp gỗ cắt laser 4 bậc tự do bán sẵn | 1 | ~$2.80 (`70k`) |
+| **Giá đỡ camera** | Giá đỡ điện thoại bán sẵn | 1 | ~$0.40 (`10k`) |
+| **Cảm biến thị giác** | Điện thoại iOS/Android sẵn có, chạy **IP Camera Lite** | 1 | $0 |
+| **Tổng** | | | **~$12.60 (`~315k VND`)** |
 
 ---
 
-## 🔌 Hardware Wiring, Camera & Workspace
+## 🔌 Đấu dây, camera và không gian làm việc
 
 > [!CAUTION]
-> **Electrical safety.** Never power the 4x SG90 servos from the ESP32 `3V3` pin or a weak USB port. Multi-servo stall currents will brown-out and reset the ESP32.
+> **An toàn điện.** Không cấp nguồn cho 4 servo SG90 từ chân `3V3` của ESP32 hoặc từ cổng USB yếu.
+> Dòng khởi động đồng thời của nhiều servo sẽ gây sụt áp và reset ESP32.
 >
-> Power the expansion board's servo rail from a dedicated external **5V supply rated for the combined servo stall current** (not in the Bill of Materials; use one you already own), and connect a **common GND** between that supply and the ESP32 `GND`.
+> Cấp nguồn cho rail servo của board mở rộng bằng **nguồn 5V ngoài riêng**, đủ dòng theo tổng dòng
+> khởi động của các servo (không nằm trong danh mục linh kiện; dùng nguồn sẵn có), và nối **GND chung**
+> giữa nguồn đó với `GND` của ESP32.
 
-### 1. ESP32 Pinout & LEDC PWM Mapping
+### 1. Sơ đồ chân ESP32 và ánh xạ LEDC PWM
 
-All joints use `50 Hz`, 14-bit, **`500–2500 us`** LEDC PWM.
+Tất cả khớp dùng LEDC PWM `50 Hz`, 14-bit, **`500–2500 us`**.
 
 > [!TIP]
-> Dải xung này **đổi được**. Nếu servo của bạn chỉ nhận dải hẹp hơn (rất nhiều SG90 clone chỉ ăn
-> **`1000–2000 us`**), đừng cấp nguồn vội — xem mục **“Đổi dải xung PWM”** trong
-> *Configuration Cheat-Sheet* ở cuối README trước.
+> Dải xung này **có thể thay đổi**. Nếu servo chỉ nhận dải hẹp hơn (nhiều mẫu SG90 clone chỉ nhận
+> **`1000–2000 us`**), không nên cấp nguồn ngay — xem mục **“Đổi dải xung PWM”** trong
+> *Bảng cấu hình nhanh* ở cuối tài liệu.
 
-| Signal / Joint | GPIO | LEDC Channel | Range (deg) | Home (deg) |
+| Tín hiệu / Khớp | GPIO | Kênh LEDC | Dải góc (deg) | Home (deg) |
 | :-- | :-- | :-- | :-: | :-: |
-| **Joint 0 (Base)** | `GPIO_NUM_14` | `LEDC_CHANNEL_0` | `[0, 140]` | `70` |
-| **Joint 1 (Shoulder)** | `GPIO_NUM_27` | `LEDC_CHANNEL_1` | `[40, 100]` | `40` |
-| **Joint 2 (Elbow)** | `GPIO_NUM_26` | `LEDC_CHANNEL_2` | `[115, 165]` | `120` |
-| **Joint 3 (Gripper)** | `GPIO_NUM_25` | `LEDC_CHANNEL_3` | `[5, 20]` | `5` |
-| **Status LED** | `GPIO_NUM_2` | Onboard blue LED (ON = Active, 5 Hz = WDT Hold) | — | — |
-| **Host Serial Link** | `UART_NUM_0` | USB-UART (`115200 baud`, 8N1) | — | — |
+| **Khớp 0 (Base)** | `GPIO_NUM_14` | `LEDC_CHANNEL_0` | `[0, 140]` | `70` |
+| **Khớp 1 (Shoulder)** | `GPIO_NUM_27` | `LEDC_CHANNEL_1` | `[40, 100]` | `40` |
+| **Khớp 2 (Elbow)** | `GPIO_NUM_26` | `LEDC_CHANNEL_2` | `[115, 165]` | `120` |
+| **Khớp 3 (Gripper)** | `GPIO_NUM_25` | `LEDC_CHANNEL_3` | `[5, 20]` | `5` |
+| **LED trạng thái** | `GPIO_NUM_2` | LED xanh trên board (SÁNG = hoạt động, `5 Hz` = watchdog giữ vị trí) | — | — |
+| **Liên kết serial** | `UART_NUM_0` | USB-UART (`115200 baud`, 8N1) | — | — |
 
-### 2. Smartphone IP Camera & Tabletop Arena
+### 2. Camera IP từ điện thoại và bàn thao tác
 
-**📷 IP camera only (no USB webcams).**
-Local `/dev/video*` cameras are intentionally rejected by schema validation. Install **IP Camera Lite** (iOS) or an equivalent HTTP/RTSP streamer, connect the phone and laptop to the same Wi-Fi LAN, and set the stream to **`352x288` @ `25 fps`**.
+**📷 Chỉ dùng camera IP (không dùng webcam USB).**
+Camera cục bộ `/dev/video*` bị schema từ chối có chủ đích. Cài **IP Camera Lite** (iOS) hoặc ứng dụng
+stream HTTP/RTSP tương đương, cho điện thoại và laptop cùng một mạng Wi-Fi, đặt luồng ở **`352x288` @ `25 fps`**.
 
-**⚙️ Single source of truth config.**
-Set the stream URL once in `src/vla_arm_nodes/config/robot_config.json`:
+**⚙️ Cấu hình một nguồn duy nhất.**
+Khai báo URL luồng một lần trong `src/vla_arm_nodes/config/robot_config.json`:
 
 ```json
 "camera": {
@@ -182,33 +188,37 @@ Set the stream URL once in `src/vla_arm_nodes/config/robot_config.json`:
 ```
 
 > [!NOTE]
-> `192.168.3.102` là **IP mẫu của tác giả**. Hãy thay bằng IP điện thoại của bạn
-> (xem trong app IP Camera Lite). Không cần sửa `Makefile`, `Dockerfile` hay `docker-compose*.yml`
+> `192.168.3.102` là **IP mẫu của tác giả**. Cần thay bằng IP điện thoại đang dùng
+> (xem trong ứng dụng IP Camera Lite). Không cần sửa `Makefile`, `Dockerfile` hay `docker-compose*.yml`
 > — mọi lệnh `make` đều đọc lại file JSON này.
 
-All commands (`make test-hw`, `make calib`, `make collect`, `make deploy`) read this file automatically, with zero CLI flags.
+Tất cả lệnh (`make test-hw`, `make calib`, `make collect`, `make deploy`) tự đọc file này, không cần tham số dòng lệnh.
 
-**🧪 Benchmark task arena.**
-Place the wooden arm on a DIY cardboard base framed with black electrical tape. Angle the phone stand slightly downward so it sees both the gripper and the target zone without occlusion.
+**🧪 Bàn thao tác chuẩn.**
+Đặt cánh tay lên đế bìa carton viền băng dính đen. Nghiêng giá đỡ điện thoại xuống một góc nhỏ để
+quan sát được cả kẹp gắp và vùng đích mà không bị che khuất.
 
-> 🎯 **Task:** pick up a plastic bottle cap and place it onto a small red target square.
+> 🎯 **Nhiệm vụ:** gắp nắp chai nhựa và đặt vào ô đích màu đỏ.
 
 ---
 
 ## 🔧 Lắp ráp cánh tay
 
 > [!IMPORTANT]
-> **Đây là bước quan trọng nhất của cả dự án.** Gắn lệch góc thì khớp sẽ bị kẹt hoặc không đủ tầm với, servo SG90 dễ cháy hoặc gãy bánh răng, và dữ liệu thu sau đó không còn dùng được khi lắp lại.
+> **Đây là bước quan trọng nhất của toàn bộ dự án.** Gắn lệch góc sẽ khiến khớp bị kẹt hoặc không đủ
+> tầm với; servo SG90 dễ cháy hoặc gãy bánh răng; và dữ liệu thu được sau đó sẽ không còn dùng được
+> khi lắp lại.
 >
-> **Nguyên tắc:** cho servo quay tới góc yêu cầu **trước**, rồi mới gắn trục quay (horn) và phần gỗ vào. **Mọi bước trong mục này đều bắt buộc.**
+> **Nguyên tắc:** đưa servo tới góc yêu cầu **trước**, sau đó mới gắn trục quay (horn) và phần gỗ.
+> **Mọi bước trong mục này đều bắt buộc.**
 
 ### ✅ Chuẩn bị
 
-1. Đã nạp firmware và chạy `make hw-prep`, `make test-hw` (xem [Quickstart](#-quickstart)).
-2. Đã nối 4 servo đúng chân và cấp **nguồn 5V ngoài, chung GND** (xem [Wiring](#-hardware-wiring-camera--workspace)).
-3. **Chưa** gắn horn hay thanh nối vào đầu trục servo.
-4. Thực hiện các bước bên dưới trước khi lắp ráp cố định horn vào servo, thực hiện từng servo độc lập theo từng giai đoạn lắp
-5. chú ý đúng khớp, đúng chiều, đúng chân GPIO trước khi thực hiện (quan trọng)
+1. Đã nạp firmware và chạy `make hw-prep`, `make test-hw` (xem [Bắt đầu nhanh](#-bắt-đầu-nhanh)).
+2. Đã nối 4 servo đúng chân và cấp **nguồn 5V ngoài, chung GND** (xem [Đấu dây](#-đấu-dây-camera-và-không-gian-làm-việc)).
+3. **Chưa** gắn horn hoặc thanh nối vào đầu trục servo.
+4. Thực hiện tuần tự từng servo, theo đúng giai đoạn lắp, trước khi cố định horn.
+5. Kiểm tra lại đúng khớp, đúng chiều quay và đúng chân GPIO trước khi thực hiện.
 6. Chạy lệnh:
 
 ```bash
@@ -216,13 +226,15 @@ make calib
 ```
 
 > [!CAUTION]
-> * Nếu thấy `[WARN] Could not open serial port`, chương trình đang **chạy mô phỏng**, servo không quay thật. Thoát ra và sửa kết nối trước.
-> * **Không bấm `[` `]` `H` `h` `v` `S` khi đang lắp.** Các phím này đổi giới hạn góc, vị trí Home hoặc lưu đè `robot_config.json`.
-> * Bấm `r` sẽ đưa tay **về Home**. Chỉ thoát bằng `q` khi các khớp đã lắp chuẩn hình minh họa bên dưới.
-> * Servo kêu rè, nóng lên hoặc khớp bị chặn: **ngắt nguồn servo ngay**.
+> * Nếu xuất hiện `[WARN] Could not open serial port`, chương trình đang **chạy mô phỏng** và servo
+>   không quay thật. Cần thoát ra và kiểm tra kết nối trước khi tiếp tục.
+> * **Không nhấn `[` `]` `H` `h` `v` `S` trong khi lắp.** Các phím này thay đổi giới hạn góc, vị trí
+>   Home hoặc ghi đè `robot_config.json`.
+> * Nhấn `r` đưa tay **về Home**. Chỉ thoát bằng `q` khi các khớp đã lắp đúng theo hình minh họa.
+> * Servo phát tiếng rè, nóng lên hoặc khớp bị chặn: **ngắt nguồn servo ngay**.
 > * Không dùng tay vặn ép trục servo.
 
-### ⌨️ Phím điều khiển (mỗi lần bấm = 5°)
+### ⌨️ Ý nghĩa các phím (mỗi lần nhấn = 5°)
 
 | Khớp | Tăng góc | Giảm góc | MIN | Home | MAX |
 | :-- | :-: | :-: | :-: | :-: | :-: |
@@ -231,9 +243,9 @@ make calib
 | **Elbow** | `i` | `k` | `115°` | `120°` | `165°` |
 | **Gripper** | `j` | `l` | `5°` | `5°` | `20°` |
 
-Góc hiện tại hiển thị trên dòng trạng thái của terminal (chú ý đúng khớp và góc).
+Góc hiện tại được hiển thị trên dòng trạng thái của terminal (cần đối chiếu đúng khớp và đúng góc).
 
-> Bấm `?` bất cứ lúc nào để in lại bảng phím đầy đủ.
+> Nhấn `?` bất cứ lúc nào để in lại bảng phím đầy đủ.
 
 <details>
 <summary><b>👉 Ý nghĩa các phím khi dùng <code>make calib</code></b> (click to expand)</summary>
@@ -243,50 +255,50 @@ Góc hiện tại hiển thị trên dòng trạng thái của terminal (chú ý
 | :-: | :-- | :-- |
 | `1` `2` `3` `4` | Chọn khớp đang làm việc | Mọi lệnh dưới đây chỉ tác động khớp đang chọn |
 | `+` / `=` · `-` | Tăng / giảm `max_step_per_tick` của khớp (1°/tick) | Không vượt giới hạn vật lý `floor(600/fps)` |
-| `[` · `]` | Ghi góc hiện tại làm `joint_min` · `joint_max` | Tự nới/kéo `home_pose` nếu nằm ngoài |
+| `[` · `]` | Ghi góc hiện tại làm `joint_min` · `joint_max` | Tự điều chỉnh `home_pose` nếu nằm ngoài dải |
 | `H` · `h` | Ghi góc hiện tại làm home **của một khớp** · **của cả 4 khớp** | |
-| `c` | Benchmark FPS camera IP đang chạy (mặc định 3 s) | Xem `--benchmark-seconds` |
-| `p` | In JSON config đang nháp (chưa lưu) | Kiểm tra trước khi ghi |
-| `v` / `S` | **Validate + lưu** `robot_config.json` (atomic) | Hỏi xác nhận |
-| `?` · `q` | In lại bảng phím · Thoát (không lưu) |
+| `c` | Đo FPS camera IP đang chạy (mặc định 3 s) | Xem `--benchmark-seconds` |
+| `p` | In JSON cấu hình đang nháp (chưa lưu) | Kiểm tra trước khi ghi |
+| `v` / `S` | **Kiểm tra hợp lệ và lưu** `robot_config.json` (atomic) | Có bước xác nhận |
+| `?` · `q` | In lại bảng phím · Thoát (không lưu) | |
 
 > [!WARNING]
-> `[` `]` `H` `h` `+` `-` chỉ sửa **bản nháp**; bấm `v`/`S` mới ghi ra `robot_config.json`.
-> Nếu bạn **nới rộng** `joint_min`/`joint_max` thì phải **re-flash firmware** (xem *Configuration Cheat-Sheet*).
+> `[` `]` `H` `h` `+` `-` chỉ sửa **bản nháp**; chỉ khi nhấn `v`/`S` mới ghi ra `robot_config.json`.
+> Nếu **nới rộng** `joint_min`/`joint_max` thì phải **nạp lại firmware** (xem *Bảng cấu hình nhanh*).
 
 </details>
 
-**Chiều đúng khi tăng góc:**
+**Chiều quay đúng khi tăng góc:**
 
 * **Base:** xoay ngược chiều kim đồng hồ (nhìn từ trên xuống và từ sau ra trước).
-* **Shoulder:** ngã ra trước, từ điểm giữa ra trước mũi.
-* **Elbow:** ngã ra sau, từ giữa ra sau thân.
+* **Shoulder:** ngả ra trước, từ điểm giữa về phía mũi tay.
+* **Elbow:** ngả ra sau, từ điểm giữa về phía thân.
 * **Gripper:** đóng lại (`5°` là mở, `20°` là đóng).
 
-Nếu khớp chuyển động ngược với mô tả, khớp đó đang lắp sai hướng.
+Nếu khớp chuyển động ngược với mô tả trên, khớp đó đang được lắp sai hướng.
 
 ### 🔁 Quy trình cho mỗi khớp
 
-1. Bấm phím để đưa servo tới **góc lắp** (ghi trên ảnh: "lắp tại đây").
-2. Gắn horn sao cho tư thế cơ khí **giống ảnh nhất**, rồi mới vặn ốc cố định vào tâm servo.
-3. Quay **từ từ** tới MIN và MAX, so với ảnh.
-4. Lệch nhiều hoặc bị kẹt: đưa về góc lắp, tháo horn, căn chỉnh rồi gắn lại.
+1. Nhấn phím đưa servo tới **góc lắp** (ghi trên ảnh minh họa).
+2. Gắn horn sao cho tư thế cơ khí **giống ảnh nhất**, sau đó vặn ốc cố định vào tâm servo.
+3. Quay **từ từ** tới MIN và MAX, đối chiếu với ảnh.
+4. Nếu lệch nhiều hoặc bị kẹt: đưa về góc lắp, tháo horn, căn chỉnh rồi gắn lại.
 
 > [!NOTE]
-> Horn chỉ ăn khớp theo từng răng nên có thể lệch vài độ. Hãy chọn răng gần đúng nhất.
+> Horn chỉ ăn khớp theo từng răng nên có thể lệch vài độ. Chọn răng gần đúng nhất.
 
-Lắp theo thứ tự: **Base → Shoulder → Elbow → Gripper**.
+Thứ tự lắp: **Base → Shoulder → Elbow → Gripper**.
 
 ---
 
-### 1️⃣ Base: quan trọng nhất ⭐
+### 1️⃣ Base: khớp quan trọng nhất ⭐
 
 **Lắp tại `70°` (MIDDLE)**, sau đó kiểm tra ở `0°` và `140°`. Base quyết định hướng của toàn bộ cánh tay.
 
 <p align="center"><img src="docs/assembly/base.jpg" alt="Base ở 0, 70 và 140 độ" width="100%"></p>
 
 - [ ] Ở `70°`, tay hướng đúng như ảnh giữa.
-- [ ] Quay đủ `0° → 140°` mà không vướng, không căng dây.
+- [ ] Quay đủ `0° → 140°` không vướng, không căng dây.
 
 ### 2️⃣ Shoulder
 
@@ -310,88 +322,90 @@ Lắp theo thứ tự: **Base → Shoulder → Elbow → Gripper**.
 
 <p align="center"><img src="docs/assembly/gripper.jpg" alt="Gripper ở 5 và 20 độ" width="100%"></p>
 
-- [ ] Hàm kẹp giống ảnh ở cả hai góc, không cho kẹp đóng quá sát, chừa khoảng cách nhỏ hơn vật một tí (tránh gãy răng servo).
+- [ ] Hàm kẹp giống ảnh ở cả hai góc; chừa khe nhỏ hơn vật một chút để tránh gãy răng servo.
 
 ### 🏁 Kiểm tra cuối
 
 - [ ] Lần lượt đưa từng khớp qua MIN và MAX khi đã lắp đủ: không kẹt, không rè.
-- [ ] Thử cả khi các khớp khác ở MIN và MAX, vì có tư thế chỉ vướng khi kết hợp.
-- [ ] Bấm `r` để về Home, rồi `q` để thoát.
+- [ ] Kiểm tra cả khi các khớp khác ở MIN và MAX, vì có tư thế chỉ vướng khi kết hợp.
+- [ ] Nhấn `r` để về Home, sau đó `q` để thoát.
 
 ---
 
-## 🚀 Quickstart
+## 🚀 Bắt đầu nhanh
 
-All workflows run inside reproducible ROS 2 Humble containers (`service: vla_arm`, `ROS_DOMAIN_ID=42`, `ROS_LOCALHOST_ONLY=1`) through the `Makefile`.
+Toàn bộ quy trình chạy trong container ROS 2 Humble tái lập được (`service: vla_arm`, `ROS_DOMAIN_ID=42`,
+`ROS_LOCALHOST_ONLY=1`) thông qua `Makefile`.
 
 ```mermaid
 flowchart LR
     S1["1️⃣ dev-check"] --> S2["2️⃣ flash + bring-up"] --> S3["3️⃣ collect + convert"] --> S4["4️⃣ overfit + train"] --> S5["5️⃣ deploy-check"]
 ```
 
-### 1️⃣ Offline verification *(no hardware required)*
+### 1️⃣ Kiểm chứng offline *(không cần phần cứng)*
 
 ```bash
 git clone https://github.com/lamlilac123/cheap_arm_act.git
 cd cheap_arm_act
 
-# Builds the container, compiles the ROS 2 pkg, runs ruff + mypy + 4-tier pytest
+# Build container, biên dịch package ROS 2, chạy ruff + mypy + 4 tier pytest
 make dev-check
 ```
 
-### 2️⃣ Firmware flash & hardware bring-up
+### 2️⃣ Nạp firmware và kiểm tra phần cứng
 
 > [!NOTE]
-> **Cần PlatformIO** để flash — extension **PlatformIO IDE** của VS Code / Cursor đã kèm sẵn,
-> không cần cài gì trên host.
+> **Cần PlatformIO** để nạp firmware — extension **PlatformIO IDE** của VS Code / Cursor đã kèm sẵn,
+> không cần cài đặt gì trên host.
 
 ```bash
-# Flash the pure ESP-IDF/FreeRTOS firmware to the ESP32
+# Nạp firmware ESP-IDF/FreeRTOS thuần sang ESP32
 (cd firmware && pio run -t upload)
 
-# Check /dev/ttyUSB0 permissions and start the hardware overlay
+# Kiểm tra quyền truy cập /dev/ttyUSB0 và khởi động overlay phần cứng
 make hw-prep
 
-# Verify the CRC-8 serial link, IP camera stream and 4-servo motion
+# Kiểm chứng liên kết serial CRC-8, luồng camera IP và chuyển động 4 servo
 make test-hw
 
-# Assembling the arm? Follow the "Lắp ráp cánh tay" section first
+# Nếu đang lắp ráp cánh tay, thực hiện mục "Lắp ráp cánh tay" trước
 
-# Interactive 25 Hz calibration; saves joint bounds to robot_config.json
+# Hiệu chuẩn 25 Hz tương tác; lưu giới hạn khớp vào robot_config.json
 make calib
 ```
 
 > [!NOTE]
-> **Windows WSL 2 users:** run the command below in an **Administrator PowerShell** every time you re-plug the ESP32, so `/dev/ttyUSB0` appears in WSL 2.
+> **Người dùng Windows WSL 2:** mỗi lần cắm lại ESP32, cần chạy lệnh dưới trong **PowerShell có quyền
+> Administrator** để `/dev/ttyUSB0` xuất hiện trong WSL 2.
 >
 > ```powershell
 > usbipd attach --wsl --busid <BUSID>
 > ```
 
-### 3️⃣ Teleoperation & dataset pipeline
+### 3️⃣ Teleop và pipeline dữ liệu
 
-| Key | Action |
+| Phím | Tác dụng |
 | :-: | :-- |
 | `a` / `d` | Base `+5°` / `-5°` |
 | `w` / `s` | Shoulder `+5°` / `-5°` |
 | `i` / `k` | Elbow `+5°` / `-5°` |
 | `j` / `l` | Gripper `+5°` / `-5°` |
-| `Enter` / `Space` | Start / Stop episode recording (atomic `_staging/`) |
-| `r` / `q` | Return to Home pose / Quit cleanly |
+| `Enter` / `Space` | Bắt đầu / kết thúc ghi một episode (atomic qua `_staging/`) |
+| `r` / `q` | Về tư thế Home / Thoát an toàn |
 
 > [!IMPORTANT]
-> **Luồng lưu episode** (2 prompt sau khi bấm dừng):
-> 1. `Save this take to dataset_raw? [y/N]` → `y` mới chuyển từ `dataset_raw/_staging/` sang
->    `dataset_raw/take_XXX/`; `n` là **xoá sạch**.
-> 2. `Type 1/2/3` → ghi vào `take_XXX/mode.txt`: `1 = standard` (làm đúng), `2 = recover`
+> **Quy trình lưu episode** (hai bước hỏi sau khi kết thúc ghi):
+> 1. `Save this take to dataset_raw? [y/N]` — chỉ khi chọn `y`, dữ liệu mới được chuyển từ
+>    `dataset_raw/_staging/` sang `dataset_raw/<category>/take_XXX/`; chọn `n` sẽ **xoá hoàn toàn**.
+> 2. `Type 1/2/3` — ghi vào `take_XXX/mode.txt`: `1 = standard` (thao tác chuẩn), `2 = recover`
 >    (gỡ lỗi/cứu vật), `3 = dagger` (làm lại sau khi bị kẹt).
 >
-> `mode.txt` **quyết định stratified split** trong `make convert-trim`: mỗi mode được chia
-> `80/10/10` riêng, nên hãy gán đúng — đừng để hết là `standard`.
-> Phím `r` (homing) **bị vô hiệu khi đang ghi** để không làm hỏng episode.
+> `mode.txt` **quyết định cách chia stratified split** trong `make convert-trim`: mỗi nhóm được chia
+> `80/10/10` riêng, nên cần gán đúng nhóm thay vì để tất cả là `standard`.
+> Phím `r` (homing) **bị vô hiệu trong khi đang ghi** để không làm hỏng episode.
 
 ```bash
-# Record >= 12-15 bottle-cap pick-and-place episodes @ 25 Hz into dataset_raw/
+# Ghi tối thiểu 12-15 episode gắp-đặt nắp chai @ 25 Hz vào dataset_raw/
 make collect
 ```
 
@@ -403,49 +417,52 @@ Lấy gợi ý tự động **trước khi convert** (`max_idle_run`, `exec_chun
 make recommend
 ```
 
-Then open `src/vla_arm_nodes/config/robot_config.json` and set `control.chunk_size` and `control.max_idle_run` to the recommended values.
+Sau đó mở `src/vla_arm_nodes/config/robot_config.json` và đặt `control.chunk_size`, `control.max_idle_run`
+theo giá trị được khuyến nghị.
 
 <br>
 <br>
 
-After adjusting `max_idle_run` and `chunk_size`, convert `dataset_raw/` into `lerobot_dataset/`:
+Sau khi đã điều chỉnh `max_idle_run` và `chunk_size`, chuyển `dataset_raw/` sang `lerobot_dataset/`:
 
 ```bash
-# Convert to LeRobot v2.1 (Parquet + MP4 + train-only stats) and verify,
+# Chuyển sang LeRobot v2.1 (Parquet + MP4 + train-only stats) và kiểm chứng,
 # cắt các đoạn đứng yên bên trong episode theo control.max_idle_run (JSON, hiện = 4 frame)
 make convert-trim
 ```
 
 > [!TIP]
-> Recording at least `10` valid episodes enables a stratified `80% train / 10% val / 10% test` split. With fewer than `10` episodes it automatically falls back to `80% train / 20% val`.
+> Cần tối thiểu `10` episode hợp lệ để có split stratified `80% train / 10% val / 10% test`.
+> Nếu ít hơn `10`, hệ thống tự động chuyển sang `80% train / 20% val`.
 
-### 4️⃣ Overfit sanity gate, training & deployment
+### 4️⃣ Cổng overfit, huấn luyện và triển khai
 
-## ☁️ Training on Kaggle (Recommended)
+## ☁️ Huấn luyện trên Kaggle (khuyến nghị)
 
-In a Kaggle notebook (**GPU T4/P100**):
+Trong một notebook Kaggle (**GPU T4/P100**):
 
-1. Upload `step4_train_act.py` and your `lerobot_dataset/` (from `make convert-trim`) as a **Kaggle Dataset**.
-2. Install the extra packages.
-3. Run the sanity gate, then the full training run.
+1. Tải `step4_train_act.py` và thư mục `lerobot_dataset/` (tạo bởi `make convert-trim`) lên dưới dạng **Kaggle Dataset**.
+2. Cài các gói bổ sung.
+3. Chạy cổng sanity gate, sau đó chạy huấn luyện đầy đủ.
 
-> `--config` is optional on Kaggle. Without it, the script falls back to values read from the dataset's `meta/info.json` (image size, joints, `fps`, `chunk_size`, `n_obs_steps`).
+> `--config` là tuỳ chọn trên Kaggle. Nếu không truyền, script đọc giá trị từ `meta/info.json` của dataset
+> (kích thước ảnh, số khớp, `fps`, `chunk_size`, `n_obs_steps`).
 
-**Install extras** *(create a new cell and run the following command first)*:
+**Cài gói bổ sung** *(tạo cell mới và chạy lệnh sau trước tiên)*:
 
 ```bash
 !pip install onnxruntime onnxscript 
 ```
 <br>
 
-**Sanity gate first** (3 episodes; augmentation, dropout, weight decay, early stopping are turned off, target `ValMAE < 1.5`)
+**Chạy cổng sanity gate trước** (3 episode; augmentation, dropout, weight decay và early stopping được tắt; mục tiêu `ValMAE < 1.5`)
 <details>
-<summary><b>👉 Overfit-n training command (click to expand)</b></summary>
+<summary><b>👉 Lệnh overfit-n (click to expand)</b></summary>
     
 ```bash
-SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đổi thành đường dẫn đến script train của bạn
-DATASET_DIR="/kaggle/input/datasets/lerobot_dataset"      # đổi thành đường dẫn đến lerobot_dataset của bạn
-OVERFIT_N=3                                               # số episode dùng để test overfit (vd: 3)
+SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đường dẫn tới script huấn luyện
+DATASET_DIR="/kaggle/input/datasets/lerobot_dataset"      # đường dẫn tới lerobot_dataset
+OVERFIT_N=3                                               # số episode dùng cho overfit (vd: 3)
 
 python3 "$SCRIPT_PATH" \
   --dataset-dir "$DATASET_DIR" \
@@ -460,14 +477,14 @@ python3 "$SCRIPT_PATH" \
 
 <br>
 
-**Then the full training run**
+**Sau đó chạy huấn luyện trên toàn bộ dataset**
 <details>
-<summary><b>👉 Full dataset training command (click to expand)</b></summary>
+<summary><b>👉 Lệnh huấn luyện đầy đủ (click to expand)</b></summary>
     
 ```bash
-SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đổi thành đường dẫn đến script train của bạn
-DATASET_DIR="/kaggle/input/datasets/lerobot_dataset"      # đổi thành đường dẫn đến lerobot_dataset của bạn
-NEAR_K=11                                                 # đổi thành giá trị exec_chunk_steps được gợi ý
+SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đường dẫn tới script huấn luyện
+DATASET_DIR="/kaggle/input/datasets/lerobot_dataset"      # đường dẫn tới lerobot_dataset
+NEAR_K=11                                                 # đặt bằng giá trị exec_chunk_steps được khuyến nghị
 
 !python3 "$SCRIPT_PATH" \
   --dataset-dir "$DATASET_DIR" \
@@ -502,137 +519,136 @@ NEAR_K=11                                                 # đổi thành giá t
 <br>
 
 <details>
-<summary><b>📋 All training flags</b> (click to expand)</summary>
+<summary><b>📋 Toàn bộ tham số huấn luyện</b> (click to expand)</summary>
 <br>
 
-*Default* = giá trị thật trong `argparse`; `a` / `b` = khi `--overfit-n > 0` / khi train full.
-*Current Run* = bộ tham số của model trong repo (`make train` dùng đúng bộ này).
+*Default* = giá trị thực tế trong `argparse`; `a` / `b` = khi `--overfit-n > 0` / khi huấn luyện đầy đủ.
+*Current Run* = bộ tham số của model trong kho (`make train` dùng đúng bộ này).
 
-**① I/O & lịch train**
+**① Đầu vào/đầu ra và lịch huấn luyện**
 
-| Flag | Default | Current Run | Meaning |
+| Tham số | Mặc định | Lần chạy hiện tại | Ý nghĩa |
 | :--- | :--- | :--- | :--- |
-| `--config` | auto (`VLA_ARM_CONFIG_PATH` → repo JSON) | – | Path to `robot_config.json`; on Kaggle without it, falls back to `lerobot_dataset/meta/info.json` |
-| `--dataset-dir` | `control.lerobot_dataset_dir` (`lerobot_dataset`) | `.../trim4-full/lerobot_dataset` | Path to converted LeRobot dataset directory |
-| `--output-dir` | `act_outputs` | `/kaggle/working/act_outputs_trim4_34k` | Output folder for checkpoints, stats, and logs |
-| `--onnx-out` | `control.model_path` (`src/vla_arm_nodes/models/cheap_arm_act.onnx`) | `/kaggle/working/cheap_arm_act_trim4_34k.onnx` | Output path for exported ONNX model |
-| `--visuals-dir` | `runs/visuals` | `/kaggle/working/runs/visuals_trim4_34k` | Output folder for learning curves and trajectory plots |
-| `--cache-in-ram` | off | on | Preload all frames into a single contiguous `uint8` RAM buffer |
-| `--epochs` | `240` / `60` | `55` | Total number of training epochs |
-| `--batch-size` | `16` / auto (`64` if VRAM ≥ 7.5 GB, else `32`; `32` on CPU) | `64` | Mini-batch size |
-| `--lr` | `2e-4` | `2e-4` | Base learning rate for Transformer head |
-| `--backbone-lr-scale` | `0.1` | `0.1` | LR multiplier for MobileNetV3-Small backbone |
-| `--warmup-frac` | `0.05` | `0.05` | Fraction of total steps used for LR warmup |
-| `--freeze-backbone-epochs` | `0` (always `0` in overfit) | `3` | Freeze entire backbone for the first N epochs |
-| `--train-stride` | `1` | `1` | Frame sampling stride for training windows |
-| `--overfit-n` | `0` (full run) | – | Overfit sanity gate on N fixed episodes (`make overfit` = `3`) |
-| `--seed` | `42` | `42` | Random seed for reproducibility |
+| `--config` | tự động (`VLA_ARM_CONFIG_PATH` → JSON trong kho) | – | Đường dẫn `robot_config.json`; nếu không có trên Kaggle, đọc từ `lerobot_dataset/meta/info.json` |
+| `--dataset-dir` | `control.lerobot_dataset_dir` (`lerobot_dataset`) | `.../trim4-full/lerobot_dataset` | Thư mục dataset LeRobot đã chuyển đổi |
+| `--output-dir` | `act_outputs` | `/kaggle/working/act_outputs_trim4_34k` | Thư mục lưu checkpoint, thống kê và log |
+| `--onnx-out` | `control.model_path` (`src/vla_arm_nodes/models/cheap_arm_act.onnx`) | `/kaggle/working/cheap_arm_act_trim4_34k.onnx` | Đường dẫn xuất model ONNX |
+| `--visuals-dir` | `runs/visuals` | `/kaggle/working/runs/visuals_trim4_34k` | Thư mục lưu learning curve và biểu đồ quỹ đạo |
+| `--cache-in-ram` | tắt | bật | Nạp toàn bộ frame vào một buffer `uint8` liên tục trong RAM |
+| `--epochs` | `240` / `60` | `55` | Tổng số epoch huấn luyện |
+| `--batch-size` | `16` / tự động (`64` nếu VRAM ≥ 7.5 GB, ngược lại `32`; `32` trên CPU) | `64` | Kích thước mini-batch |
+| `--lr` | `2e-4` | `2e-4` | Learning rate gốc cho Transformer head |
+| `--backbone-lr-scale` | `0.1` | `0.1` | Hệ số learning rate cho backbone MobileNetV3-Small |
+| `--warmup-frac` | `0.05` | `0.05` | Tỉ lệ tổng số bước dùng để warmup learning rate |
+| `--freeze-backbone-epochs` | `0` (luôn `0` khi overfit) | `3` | Đóng băng toàn bộ backbone trong N epoch đầu |
+| `--train-stride` | `1` | `1` | Bước lấy mẫu frame cho cửa sổ huấn luyện |
+| `--overfit-n` | `0` (huấn luyện đầy đủ) | – | Cổng overfit trên N episode cố định (`make overfit` = `3`) |
+| `--seed` | `42` | `42` | Seed ngẫu nhiên để tái lập kết quả |
 
-**② Regularization & augmentation**
+**② Chống overfit và tăng cường dữ liệu**
 
-| Flag | Default | Current Run | Meaning |
+| Tham số | Mặc định | Lần chạy hiện tại | Ý nghĩa |
 | :--- | :--- | :--- | :--- |
-| `--dropout` | `0.0` / `0.25` | `0.20` | Transformer dropout probability |
-| `--token-dropout` | `0.0` / `0.10` | `0.08` | Spatial visual token dropout during training |
-| `--drop-path` | `0.0` / `0.10` | `0.08` | Stochastic depth drop probability |
-| `--weight-decay` | `0.0` / `0.05` | `0.03` | AdamW weight decay (excludes bias/norm/embed/pos) |
-| `--state-noise-std` | `0.02` (forced `0` in overfit) | `0.03` | Gaussian noise added to normalized `observation.state` |
-| `--jitter-frac` | `0.02` | `0.01` | Color/visual jitter augmentation fraction |
-| `--cutout-prob` | `0.25` | `0.20` | Probability of GPU micro-cutout augmentation |
-| `--kl-weight` | `1.0` / `10.0` | `1.0` | Target CVAE KL divergence weight |
-| `--kl-warmup-epochs` | `10` / `5` | `12` | Epochs to linearly warm up KL weight |
-| `--kl-free-bits` | `0.0` | `0.02` | Minimum KL divergence per latent dimension (free bits) |
-| `--horizon-decay` | `0.0` | `0.05` | Exponential decay weighting for L1 loss across action chunk |
-| `--vel-weight` | `0.25` | `0.05` | Velocity L1 smoothness loss weight |
-| `--freeze-backbone-stages` | `0` (always `0` in overfit) | – | Freeze the first N MobileNetV3 stages |
-| `--cpu-aug` | off | – | Run augmentation on CPU instead of the GPU |
-| `--no-bn-recalib` | off | – | Skip the post-training BatchNorm recalibration pass |
+| `--dropout` | `0.0` / `0.25` | `0.20` | Xác suất dropout của Transformer |
+| `--token-dropout` | `0.0` / `0.10` | `0.08` | Dropout token thị giác theo không gian khi huấn luyện |
+| `--drop-path` | `0.0` / `0.10` | `0.08` | Xác suất stochastic depth (drop-path) |
+| `--weight-decay` | `0.0` / `0.05` | `0.03` | AdamW weight decay (bỏ qua bias/norm/embed/pos) |
+| `--state-noise-std` | `0.02` (ép `0` khi overfit) | `0.03` | Độ lệch chuẩn nhiễu Gaussian thêm vào `observation.state` đã chuẩn hoá |
+| `--jitter-frac` | `0.02` | `0.01` | Tỉ lệ tăng cường nhiễu màu/sáng |
+| `--cutout-prob` | `0.25` | `0.20` | Xác suất micro-cutout trên GPU |
+| `--kl-weight` | `1.0` / `10.0` | `1.0` | Trọng số phân kỳ KL mục tiêu của CVAE |
+| `--kl-warmup-epochs` | `10` / `5` | `12` | Số epoch warmup tuyến tính cho trọng số KL |
+| `--kl-free-bits` | `0.0` | `0.02` | Phân kỳ KL tối thiểu cho mỗi chiều latent (free bits) |
+| `--horizon-decay` | `0.0` | `0.05` | Suy giảm hàm mũ cho trọng số L1 theo từng bước trong action chunk |
+| `--vel-weight` | `0.25` | `0.05` | Trọng số loss L1 làm mượt vận tốc |
+| `--freeze-backbone-stages` | `0` (luôn `0` khi overfit) | – | Đóng băng N stage đầu của MobileNetV3 |
+| `--cpu-aug` | tắt | – | Chạy tăng cường dữ liệu trên CPU thay vì GPU |
+| `--no-bn-recalib` | tắt | – | Bỏ qua bước hiệu chuẩn lại BatchNorm sau huấn luyện |
 
-**③ Metrics, checkpoints & resume**
+**③ Chỉ số, checkpoint và resume**
 
-| Flag | Default | Current Run | Meaning |
+| Tham số | Mặc định | Lần chạy hiện tại | Ý nghĩa |
 | :--- | :--- | :--- | :--- |
-| `--near-k` | `5` | `11` | Number of leading chunk steps used to compute `val_mae_near` |
-| `--best-metric` | `val_mae` | `val_mae_near` | Metric used to select `best.pt` (`val_mae`, `val_mae_step0`, `val_mae_near`, `val_rmse`) |
-| `--ema-decay` | `0.995` | `0.995` | Exponential moving average decay for shadow weights |
-| `--eval-source` | `both` | `both` | Which weights to evaluate: `both`, `ema`, or `raw` |
-| `--patience` | `15` (forced `0` in overfit) | `15` | Early stopping patience in epochs (`0` disables) |
-| `--min-epochs` | `10` | `18` | Minimum epochs before early stopping can trigger |
-| `--max-minutes` | `0.0` (no limit) | – | Wall-clock budget in minutes; `0` disables |
-| `--val-every` | `1` | `1` | Run validation every N epochs |
-| `--log-every` | `5` | `1` | Print training log line every N epochs |
-| `--viz-every` | `10` | `5` | Save trajectory/curve plots every N epochs |
-| `--viz-samples` | `2` | `2` | Number of validation episodes plotted per visual |
-| `--viz-min-gap` | `3` | `3` | Minimum frame gap between plotted chunk steps |
-| `--save-every` | `10` | `5` | Save resumable `last.pt` checkpoint every N epochs |
-| `--num-workers` | auto (RAM-aware) | – | DataLoader worker count |
-| `--compile` | off | – | `torch.compile` the policy (slower first epoch) |
-| `--resume` | – | – | Resume from a `last.pt` / `best.pt` checkpoint |
-| `--extra-epochs` | `0` | – | Add N more epochs on top of the checkpoint's schedule |
-| `--reset-optimizer` / `--reset-lr` / `--reset-patience` | off | – | Resume controls: drop optimizer state / LR schedule / early-stop counter |
+| `--near-k` | `5` | `11` | Số bước đầu của chunk dùng để tính `val_mae_near` |
+| `--best-metric` | `val_mae` | `val_mae_near` | Chỉ số chọn `best.pt` (`val_mae`, `val_mae_step0`, `val_mae_near`, `val_rmse`) |
+| `--ema-decay` | `0.995` | `0.995` | Hệ số suy giảm trung bình động mũ cho bộ trọng số shadow |
+| `--eval-source` | `both` | `both` | Bộ trọng số dùng để đánh giá: `both`, `ema` hoặc `raw` |
+| `--patience` | `15` (ép `0` khi overfit) | `15` | Số epoch kiên nhẫn cho early stopping (`0` là tắt) |
+| `--min-epochs` | `10` | `18` | Số epoch tối thiểu trước khi early stopping có thể kích hoạt |
+| `--max-minutes` | `0.0` (không giới hạn) | – | Giới hạn thời gian chạy (phút); `0` là tắt |
+| `--val-every` | `1` | `1` | Chạy validation mỗi N epoch |
+| `--log-every` | `5` | `1` | In dòng log huấn luyện mỗi N epoch |
+| `--viz-every` | `10` | `5` | Lưu biểu đồ quỹ đạo/đường cong mỗi N epoch |
+| `--viz-samples` | `2` | `2` | Số episode validation được vẽ trong mỗi hình |
+| `--viz-min-gap` | `3` | `3` | Khoảng cách frame tối thiểu giữa các bước được vẽ |
+| `--save-every` | `10` | `5` | Lưu checkpoint `last.pt` (có thể resume) mỗi N epoch |
+| `--num-workers` | tự động (theo RAM) | – | Số worker của DataLoader |
+| `--compile` | tắt | – | Bọc policy bằng `torch.compile` (epoch đầu chậm hơn) |
+| `--resume` | – | – | Tiếp tục huấn luyện từ checkpoint `last.pt` / `best.pt` |
+| `--extra-epochs` | `0` | – | Cộng thêm N epoch so với lịch của checkpoint |
+| `--reset-optimizer` / `--reset-lr` / `--reset-patience` | tắt | – | Điều khiển resume: bỏ trạng thái optimizer / lịch LR / bộ đếm early stopping |
 
 </details>
 <br>
 <br>
 
----
-
-## 💻 Local Training 
+## 💻 Huấn luyện cục bộ
 
 > [!IMPORTANT]
-> **Chạy `make install-train` trước**, nếu không sẽ báo `ModuleNotFoundError: torch`.
-> Lệnh này cài PyTorch (CPU wheel) + `onnxscript` **trong container** (không đụng host), chỉ cần 1 lần.
+> **Cần chạy `make install-train` trước**, nếu không sẽ gặp lỗi `ModuleNotFoundError: torch`.
+> Lệnh này cài PyTorch (bản CPU) và `onnxscript` **bên trong container** (không ảnh hưởng host), chỉ cần một lần.
 
 ```bash
-# Cài PyTorch (CPU) + onnxscript trong container — chỉ cần 1 lần
+# Cài PyTorch (CPU) và onnxscript trong container — chỉ cần một lần
 make install-train
 
-# Gate 2: overfit 3 fixed episodes (must reach ValMAE < 1.5 deg)
+# Cổng 2: overfit trên 3 episode cố định (mục tiêu ValMAE < 1.5 deg)
 make overfit
 
-# Full AMP + EMA training -> exports a self-contained cheap_arm_act.onnx
+# Huấn luyện đầy đủ AMP + EMA, xuất ra cheap_arm_act.onnx tự chứa
 make train
 ```
 
 > [!TIP]
-> CPU train **rất chậm** (`make overfit` vài chục phút). Có GPU NVIDIA? Dùng `make up-gpu` rồi cài
-> torch bản CUDA (sửa `requirements-local_train.txt` bỏ `--extra-index-url .../whl/cpu`) — hoặc nhanh nhất
-> là train trên **Kaggle** như mục trên.
+> Huấn luyện trên CPU **rất chậm** (`make overfit` mất vài chục phút). Nếu có GPU NVIDIA, dùng `make up-gpu`
+> và cài PyTorch bản CUDA (bỏ `--extra-index-url .../whl/cpu` trong `requirements-local_train.txt`);
+> phương án nhanh nhất là huấn luyện trên **Kaggle** như mục trên.
 
 ---
 
-### 🚢 Deploy
+## 🚢 Triển khai
 
-After training, download `cheap_arm_act.onnx` from Kaggle, place it at `src/vla_arm_nodes/models/cheap_arm_act.onnx`
+Sau khi huấn luyện, tải `cheap_arm_act.onnx` từ Kaggle và đặt vào `src/vla_arm_nodes/models/cheap_arm_act.onnx`.
 
-Then clean & build to make sure that .onnx file is available
+Sau đó làm sạch và build lại để chắc chắn file `.onnx` đã có trong workspace:
+
 ```bash
 make clean && make build
 ```
 
-<br>
-Finally, verify and deploy your model (making sure that your hardwares are attached)
+Cuối cùng, kiểm chứng và triển khai model (đảm bảo phần cứng đã được kết nối):
 
 ```bash
-# Gates 3 & 5: verify ONNX metadata and p95 <= 100 ms, then launch the 25 Hz control loop
+# Cổng 3 và 5: kiểm chứng metadata ONNX, p95 <= 100 ms, sau đó chạy vòng điều khiển 25 Hz
 make deploy-check
 ```
 
-#### 🎥 Phím & ghi hình khi deploy
+### 🎥 Phím điều khiển và ghi hình khi triển khai
 
 | Phím | Tác dụng |
 | :-: | :-- |
-| `r` | **Về Home an toàn**: hãm dần về `home_pose`, giữ `home_settle_s` (mặc định `1.0 s`) rồi mới quay lại policy. Bấm lại `r` để gia hạn. Debounce `0.35 s`. Kết quả inference đang bay sẽ **bị huỷ** để không giật tay. |
-| `Ctrl+C` | Dừng node, đẩy nốt frame video còn trong hàng đợi rồi mới thoát (drain tối đa `0.45 s`). |
+| `r` | **Về Home an toàn:** giảm tốc dần về `home_pose`, giữ `home_settle_s` (mặc định `1.0 s`) rồi mới trở lại policy. Nhấn lại `r` để gia hạn. Debounce `0.35 s`. Kết quả suy luận đang xử lý sẽ **bị huỷ** để tránh giật tay. |
+| `Ctrl+C` | Dừng node, ghi nốt các frame video còn trong hàng đợi (tối đa `0.45 s`) rồi mới thoát. |
 
-**Ghi hình tự động:** phiên chạy thật tự ghi ra `act_outputs/deploy_videos/deploy_<timestamp>.mp4`
-+ sidecar `.json` (fps, dropped frames, số lần HOLD/home). Ghi **bất đồng bộ** nên không rớt nhịp 25 Hz.
+**Ghi hình tự động:** mỗi phiên chạy thật được ghi ra `act_outputs/deploy_videos/deploy_<timestamp>.mp4`
+kèm sidecar `.json` (fps, số frame bị bỏ, số lần HOLD/home). Quá trình ghi diễn ra **bất đồng bộ** nên không
+làm giảm nhịp 25 Hz.
 
 <details>
 <summary><b>👉 Tuỳ chỉnh ghi hình (ROS 2 param)</b> (click to expand)</summary>
 <br>
 
-| Param (node `vla_inference_node`) | Default | Ý nghĩa |
+| Param (node `vla_inference_node`) | Mặc định | Ý nghĩa |
 | :-- | :-- | :-- |
 | `record_video` | `true` khi chạy thật | Bật/tắt ghi video |
 | `video_dir` | `act_outputs/deploy_videos` | Thư mục đầu ra |
@@ -643,321 +659,340 @@ make deploy-check
 ros2 param set /vla_inference_node record_video false
 ```
 
-> Ổ đĩa còn **< 50 MB trống** → ghi hình tự dừng.
+> Nếu ổ đĩa còn **dưới 50 MB trống**, chức năng ghi hình tự dừng.
 
 </details>
 
 ---
 
-## 🧰 Make Targets Reference
+## 🧰 Danh sách lệnh make
 
-Toàn bộ workflow chạy qua `make` (không cần nhớ lệnh `docker compose` nào).
-Gõ **`make help`** để xem danh sách target ngay trong terminal — bảng dưới đây chỉ để tra cứu.
+Toàn bộ quy trình được thực hiện qua `make` (không cần nhớ lệnh `docker compose`).
+Gõ **`make help`** để xem danh sách lệnh ngay trong terminal — bảng dưới đây dùng để tra cứu.
 
 <details>
-<summary><b>👉 Danh sách 29 make target</b> (click to expand)</summary>
+<summary><b>👉 Danh sách 29 lệnh make</b> (click to expand)</summary>
 <br>
 
-Cột **HW** = có cần ESP32 + camera thật không.
+Cột **HW** = có cần ESP32 và camera thật hay không.
 
-| Target | Việc nó làm | HW |
+| Lệnh | Chức năng | HW |
 | :-- | :-- | :-: |
-| `make help` | Liệt kê mọi target (mặc định) | – |
-| `make up` · `make down` | Bật / tắt container dev offline | – |
-| `make up-hw` · `make hw-prep` | Bật container **có ESP32 + host network** (kiểm tra `/dev/ttyUSB0`, quyền `dialout`) | 🔌 |
-| `make up-gpu` | Bật container có NVIDIA GPU overlay (train local) | – |
-| `make shell` | Bash trong container | – |
-| `make build` · `make clean` | `colcon build` gói ROS 2 · xoá `build/ install/ log/` + cache test | – |
-| `make compose-check` | Validate 3 file compose | – |
-| `make lint` · `make format` | `ruff check` + `ruff format --check` · tự sửa format | – |
-| `make typecheck` | `mypy` trên `src/` + `scripts/` | – |
-| `make test` | 4-tier pytest + coverage ≥ 75 % | – |
+| `make help` | Liệt kê mọi lệnh (mặc định) | – |
+| `make up` · `make down` | Khởi động / dừng container phát triển offline | – |
+| `make up-hw` · `make hw-prep` | Khởi động container **có ESP32 và host network** (kiểm tra `/dev/ttyUSB0`, quyền `dialout`) | 🔌 |
+| `make up-gpu` | Khởi động container có NVIDIA GPU overlay (huấn luyện cục bộ) | – |
+| `make shell` | Mở bash trong container | – |
+| `make build` · `make clean` | `colcon build` package ROS 2 · xoá `build/ install/ log/` và cache kiểm thử | – |
+| `make compose-check` | Kiểm tra hợp lệ 3 file compose | – |
+| `make lint` · `make format` | `ruff check` + `ruff format --check` · tự động sửa định dạng | – |
+| `make typecheck` | `mypy` trên `src/` và `scripts/` | – |
+| `make test` | 4 tier pytest + coverage ≥ 75 % | – |
 | `make ci` | compose-check + lint + typecheck + test | – |
-| `make dev-check` | **Gate 1**: up + build + ci (offline, không cần phần cứng) | – |
-| `make ensure-hw` | Tự bật overlay phần cứng nếu chưa có | 🔌 |
-| `make test-hw` | **Gate 2a**: CRC-8 serial + 4 servo + camera FPS | 🔌 |
-| `make calib` | **Gate 2b**: calib 25 Hz tương tác, lưu `robot_config.json` | 🔌 |
-| `make collect` | Teleop + thu episode vào `dataset_raw/` | 🔌 |
+| `make dev-check` | **Cổng 1**: up + build + ci (offline, không cần phần cứng) | – |
+| `make ensure-hw` | Tự khởi động overlay phần cứng nếu chưa có | 🔌 |
+| `make test-hw` | **Cổng 2a**: CRC-8 serial + 4 servo + FPS camera | 🔌 |
+| `make calib` | **Cổng 2b**: hiệu chuẩn 25 Hz tương tác, lưu `robot_config.json` | 🔌 |
+| `make collect` | Teleop và thu episode vào `dataset_raw/` | 🔌 |
 | `make recommend` | Phân tích `dataset_raw/`, gợi ý `chunk_size` / `exec_chunk_steps` / `max_idle_run` | – |
-| `make convert-trim` | Raw → LeRobot v2.1 + trim idle + `--verify` | – |
-| `make verify-data` | Chỉ chạy lại audit dataset (`--verify-only`) | – |
-| `make install-train` | Cài torch (CPU) + onnxscript trong container | – |
-| `make overfit` | **Gate 2c**: overfit 3 episode (`ValMAE < 1.5°`) | – |
-| `make train` | Train full AMP + EMA → `cheap_arm_act.onnx` | – |
-| `make test-policy` | **Gate 3**: ONNX metadata + zero-alloc + p95 ≤ 100 ms | – |
-| `make deploy` | Chạy vòng điều khiển tự chủ 25 Hz | 🔌 |
-| `make deploy-check` | **Gate 5**: `test-policy` rồi `deploy` | 🔌 |
+| `make convert-trim` | Chuyển raw sang LeRobot v2.1, trim idle, kèm `--verify` | – |
+| `make verify-data` | Chỉ chạy lại bước audit dataset (`--verify-only`) | – |
+| `make install-train` | Cài torch (CPU) và onnxscript trong container | – |
+| `make overfit` | **Cổng 2c**: overfit 3 episode (`ValMAE < 1.5°`) | – |
+| `make train` | Huấn luyện đầy đủ AMP + EMA, xuất `cheap_arm_act.onnx` | – |
+| `make test-policy` | **Cổng 3**: metadata ONNX + zero-alloc + p95 ≤ 100 ms | – |
+| `make deploy` | Chạy vòng điều khiển tự hành 25 Hz | 🔌 |
+| `make deploy-check` | **Cổng 5**: `test-policy` rồi `deploy` | 🔌 |
 
 </details>
 
 > [!TIP]
-> Port serial khác? `SERIAL_PORT=/dev/ttyACM0 make test-hw` — dùng **cùng giá trị** cho mọi lệnh trong phiên.
+> Cổng serial khác? Dùng `SERIAL_PORT=/dev/ttyACM0 make test-hw` — giữ **cùng giá trị** cho mọi lệnh trong một phiên.
 
 ---
 
-## 🛠️ Configuration Cheat-Sheet
+## 🛠️ Bảng cấu hình nhanh
 
-Almost everything lives in **one file**: `src/vla_arm_nodes/config/robot_config.json`. Edit it, then simply re-run the `make` command. No CLI flags and no container restart are needed.
+Hầu như mọi tham số nằm trong **một file**: `src/vla_arm_nodes/config/robot_config.json`. Chỉnh file này,
+sau đó chạy lại lệnh `make` tương ứng. Không cần tham số dòng lệnh, không cần khởi động lại container.
 
-| I want to change... | Edit `robot_config.json` | Then |
+| Muốn thay đổi | Sửa trong `robot_config.json` | Sau đó chạy |
 | :-- | :-- | :-- |
-| Smartphone IP camera URL | `camera.source` | `make test-hw` |
-| Joint limits / home pose / step size / key map | `arm.joint_min`, `arm.joint_max`, `arm.home_pose`, `arm.max_step_per_tick`, `arm.key_map` (or run `make calib`) | `make test-hw` |
-| ACT action horizon | `control.chunk_size` — **giá trị trong `robot_config.json` (hiện `18` = 0.72 s at 25 Hz)**; `make recommend` gợi ý số này | re-convert (`make convert-trim`), **retrain**, `make test-policy` |
-| Actions executed per chunk (`n_action_steps`) | `control.exec_chunk_steps` — trong `robot_config.json` (hiện `11` = 0.44 s); bắt buộc `max_idle_run < exec_chunk_steps < chunk_size` | `make test-policy` (inference-time only, **no retrain**) |
-| ONNX location / provider | `control.model_path`, `control.device` | `make test-policy` |
-| ROS topic / dataset folders | `control.ros_topic`, `control.dataset_raw_dir`, `control.lerobot_dataset_dir` | `make collect` |
+| URL camera IP | `camera.source` | `make test-hw` |
+| Giới hạn khớp / tư thế Home / bước nhảy / phím điều khiển | `arm.joint_min`, `arm.joint_max`, `arm.home_pose`, `arm.max_step_per_tick`, `arm.key_map` (hoặc chạy `make calib`) | `make test-hw` |
+| Horizon hành động của ACT | `control.chunk_size` — **giá trị trong `robot_config.json` (hiện `18` = 0.72 s ở 25 Hz)**; `make recommend` gợi ý giá trị này | chuyển đổi lại (`make convert-trim`), **huấn luyện lại**, `make test-policy` |
+| Số bước thực thi mỗi chunk (`n_action_steps`) | `control.exec_chunk_steps` — trong `robot_config.json` (hiện `11` = 0.44 s); bắt buộc `max_idle_run < exec_chunk_steps < chunk_size` | `make test-policy` (chỉ áp dụng khi suy luận, **không cần huấn luyện lại**) |
+| Vị trí và provider của ONNX | `control.model_path`, `control.device` | `make test-policy` |
+| Topic ROS và thư mục dataset | `control.ros_topic`, `control.dataset_raw_dir`, `control.lerobot_dataset_dir` | `make collect` |
 
-**Serial port:** the hardware overlay mounts exactly one device and exports it as `VLA_ARM_SERIAL_PORT`, which takes priority over `serial.port` in the JSON. Pick the device with `SERIAL_PORT`, for example `SERIAL_PORT=/dev/ttyACM0 make test-hw` (use the same value for every command in a session).
+**Cổng serial:** overlay phần cứng chỉ gắn đúng một thiết bị và xuất biến `VLA_ARM_SERIAL_PORT`, biến này
+được ưu tiên hơn `serial.port` trong JSON. Chọn thiết bị bằng `SERIAL_PORT`, ví dụ
+`SERIAL_PORT=/dev/ttyACM0 make test-hw` (dùng cùng giá trị cho mọi lệnh trong phiên).
 
-**Changing `chunk_size`:** the horizon is baked into the trained model, so after editing it you must rebuild the dataset and retrain:
+**Khi thay đổi `chunk_size`:** horizon đã được "nướng" vào model, nên sau khi sửa cần dựng lại dataset và huấn luyện lại:
 
 ```bash
-make convert-trim                        # rebuild + audit (episodes shorter than chunk_size + n_obs_steps are skipped)
+make convert-trim                        # dựng lại + audit (episode ngắn hơn chunk_size + n_obs_steps sẽ bị bỏ)
 make overfit && make train && make test-policy
 ```
 
-The value is stored in `lerobot_dataset/meta/info.json`, so a Kaggle run without `--config` trains with the same horizon automatically.
+Giá trị được lưu trong `lerobot_dataset/meta/info.json`, nên một lần chạy trên Kaggle không truyền `--config`
+vẫn huấn luyện đúng horizon.
 
 > [!NOTE]
-> Default trong `config_schema.py` (vd. `chunk_size = 15`) chỉ là fallback generic; **SSOT luôn là
+> Giá trị mặc định trong `config_schema.py` (ví dụ `chunk_size = 15`) chỉ là fallback chung; **nguồn chuẩn luôn là
 > `robot_config.json`** — mọi lệnh `make` đọc file này trước.
 
 <details>
-<summary><b>🔧 Tuỳ chỉnh <code>firmware/main.cpp</code></b> (mở khi phần cứng của bạn khác mặc định)</summary>
+<summary><b>🔧 Tuỳ chỉnh <code>firmware/main.cpp</code></b> (mở khi phần cứng khác mặc định)</summary>
 <br>
 
-**Chỉ có `firmware/main.cpp` là cần sửa tay, và chỉ khi:**
+**Chỉ file `firmware/main.cpp` cần sửa tay, và chỉ trong các trường hợp sau:**
 
-1. **Wiring của bạn khác** bảng GPIO phía trên → sửa `SERVO_GPIOS` / `PWM_MIN_US` / `PWM_MAX_US`.
-2. **Bạn nới rộng giới hạn khớp** → sửa `HOME_ANGLES` / `JOINT_MIN` / `JOINT_MAX` cho khớp `robot_config.json` (xem callout dưới).
-3. **Servo của bạn nhận dải xung khác** (vd. `1000–2000 us` thay vì `500–2500 us`) → sửa `PWM_MIN_US` / `PWM_MAX_US` **và** `arm.pwm_min_us` / `arm.pwm_max_us` (xem callout dưới).
+1. **Sơ đồ đấu dây khác** bảng GPIO phía trên → sửa `SERVO_GPIOS` / `PWM_MIN_US` / `PWM_MAX_US`.
+2. **Nới rộng giới hạn khớp** → sửa `HOME_ANGLES` / `JOINT_MIN` / `JOINT_MAX` cho khớp `robot_config.json` (xem cảnh báo dưới).
+3. **Servo nhận dải xung khác** (ví dụ `1000–2000 us` thay vì `500–2500 us`) → sửa `PWM_MIN_US` / `PWM_MAX_US`
+   **và** `arm.pwm_min_us` / `arm.pwm_max_us` (xem cảnh báo dưới).
 
 > [!IMPORTANT]
-> **Firmware clamp cứng ở `HOME_ANGLES` / `JOINT_MIN` / `JOINT_MAX` (compile-time), không đọc JSON.**
-> Hiện tại 3 mảng này **giống hệt** `robot_config.json` (`{70,40,120,5}` / `{0,40,115,5}` / `{140,100,165,20}`)
-> và **tier-3 test assert hai bên bằng nhau** (`test_protocol_and_config_constants_match_firmware_main_cpp`).
+> **Firmware áp giới hạn cứng tại `HOME_ANGLES` / `JOINT_MIN` / `JOINT_MAX` (compile-time), không đọc JSON.**
+> Hiện tại ba mảng này **giống hệt** `robot_config.json` (`{70,40,120,5}` / `{0,40,115,5}` / `{140,100,165,20}`)
+> và **test tier 3 kiểm tra hai bên bằng nhau** (`test_protocol_and_config_constants_match_firmware_main_cpp`).
 >
-> Vì vậy nếu bạn chạy `make calib` rồi lưu giới hạn **rộng hơn** envelope này:
-> * Host vẫn gửi được góc mới, nhưng **MCU sẽ clamp về envelope cũ** → bạn mất phần vừa nới.
-> * Muốn nới thật: sửa 3 mảng trong `firmware/main.cpp` → `(cd firmware && pio run -t upload)` → chạy lại test.
+> Vì vậy, nếu chạy `make calib` và lưu giới hạn **rộng hơn** dải này:
+> * Host vẫn gửi được góc mới, nhưng **MCU sẽ clamp về dải cũ** → phần vừa nới bị mất tác dụng.
+> * Muốn nới thực sự: sửa ba mảng trong `firmware/main.cpp` → `(cd firmware && pio run -t upload)` → chạy lại test.
 >
-> Nếu chỉ **thu hẹp** giới hạn (an toàn hơn), host đã clamp đủ và **không cần** nạp lại firmware.
+> Nếu chỉ **thu hẹp** giới hạn (an toàn hơn), phía host đã clamp đủ và **không cần** nạp lại firmware.
 
-**Đổi dải xung PWM (servo của bạn khác chuẩn SG90).**
+**Đổi dải xung PWM (servo khác chuẩn SG90).**
 
 > [!CAUTION]
-> **Đổi dải xung PWM khi servo không nhận `500–2500 us`** (ví dụ SG90 clone chỉ ăn `1000–2000 us`).
+> **Chỉ đổi dải xung PWM khi servo không nhận `500–2500 us`** (ví dụ SG90 clone chỉ nhận `1000–2000 us`).
 >
-> Firmware map **tuyến tính** góc lệnh `0–180°` → xung `[PWM_MIN_US, PWM_MAX_US]`. Nếu servo thật chỉ
-> nhận `1000–2000 us` mà bạn vẫn để `500–2500 us`, lệnh `0°` / `180°` sẽ phát xung **ngoài dải servo chịu
-> được** → servo kêu rè, nóng, kẹt cứng hoặc gãy bánh răng ngay từ lần `make test-hw` đầu tiên.
+> Firmware ánh xạ **tuyến tính** góc lệnh `0–180°` sang xung `[PWM_MIN_US, PWM_MAX_US]`. Nếu servo thực tế chỉ nhận
+> `1000–2000 us` mà cấu hình vẫn để `500–2500 us`, lệnh `0°` / `180°` sẽ phát xung **ngoài dải servo chịu được**
+> → servo rè, nóng, kẹt cứng hoặc gãy bánh răng ngay từ lần `make test-hw` đầu tiên.
 >
-> **Cách sửa** (làm khi **chưa gắn horn / chưa lắp tay**):
-> 1. `firmware/main.cpp`: `constexpr uint32_t PWM_MIN_US = 1000;` và `PWM_MAX_US = 2000;`
+> **Cách thực hiện** (khi **chưa gắn horn / chưa lắp tay**):
+> 1. Trong `firmware/main.cpp`: `constexpr uint32_t PWM_MIN_US = 1000;` và `PWM_MAX_US = 2000;`
 > 2. Sửa **cùng giá trị** trong `src/vla_arm_nodes/config/robot_config.json` → `arm.pwm_min_us`,
->    `arm.pwm_max_us` (schema bắt `400 ≤ min < max ≤ 2600`, sai là host báo lỗi ngay).
+>    `arm.pwm_max_us` (schema yêu cầu `400 ≤ min < max ≤ 2600`; sai sẽ báo lỗi ngay).
 > 3. `(cd firmware && pio run -t upload)` → chạy lại `make test-hw`, rồi `make calib`.
 >
-> Không chắc dải xung của servo? Xem datasheet, hoặc thử **an toàn nhất là `1000–2000 us`** trước.
-> Nếu servo thật **rộng hơn** dải bạn chọn, tay sẽ không đi hết tầm vật lý → chạy lại `make calib`
+> Nếu không chắc dải xung của servo: xem datasheet, hoặc thử **`1000–2000 us`** trước vì đây là dải an toàn nhất.
+> Nếu servo thực tế **rộng hơn** dải đã chọn, tay sẽ không đi hết tầm vật lý → chạy lại `make calib`
 > để đặt lại `joint_min` / `joint_max`.
 
 > [!NOTE]
-> `arm.pwm_min_us`, `arm.pwm_max_us`, `arm.pwm_freq_hz` and `serial.mcu_watchdog_timeout_ms` are validated on the host but are **not sent to the ESP32**: the firmware has its own compile-time constants.
-> ⇒ Dải xung phải sửa **ở cả hai nơi** cho khớp nhau: **firmware quyết định xung thật**, còn JSON để host
-> validate và để `make calib` / tài liệu của bạn nhất quán.
+> `arm.pwm_min_us`, `arm.pwm_max_us`, `arm.pwm_freq_hz` và `serial.mcu_watchdog_timeout_ms` được kiểm tra hợp lệ trên host
+> nhưng **không được gửi xuống ESP32**: firmware có hằng số compile-time riêng.
+> Do đó dải xung cần sửa **ở cả hai nơi**: **firmware quyết định xung thực tế**, JSON dùng để host kiểm tra hợp lệ
+> và để `make calib` cùng tài liệu luôn nhất quán.
 
 </details>
 
 ---
 
-## 🎛️ Control Design
+## 🎛️ Thiết kế điều khiển
 
-> **Commanded angle as state · rate limiting · soft gripper pads**
+> **Góc lệnh làm trạng thái · giới hạn tốc độ · đệm mềm cho hàm kẹp**
 
-SG90 hobby servos **do not report their angle back**, so the system never observes the true joint position. Two design choices keep the training data consistent anyway.
+Servo SG90 **không phản hồi góc thực tế**, nên hệ thống không bao giờ quan sát được vị trí khớp thật.
+Hai lựa chọn thiết kế dưới đây giữ cho dữ liệu huấn luyện vẫn nhất quán.
 
-### 1. `state(t)` = the last commanded angle (`action(t-1)`)
+### 1. `state(t)` = góc lệnh cuối cùng (`action(t-1)`)
 
-The state fed to the policy is the previous command, not a measurement. This is only a faithful proxy if the servo can reach what was commanded within one control tick, so the command is **rate-limited per tick** (`max_step`).
+Trạng thái đưa vào policy là lệnh trước đó, không phải giá trị đo. Điều này chỉ phản ánh đúng nếu servo
+có thể đạt tới lệnh trong một tick điều khiển, vì vậy lệnh được **giới hạn tốc độ theo từng tick** (`max_step`).
 
 ```mermaid
 flowchart LR
-    A["SG90 speed<br/>600 deg/s"] --> B["Max motion per 40 ms tick<br/>= 24 deg (ceiling)"]
-    B --> C["Default max_step<br/>[10, 10, 10, 10] deg<br/>= 24 x safety factor 0.41666"]
-    C --> D["Servo finishes before next tick<br/>command(t-1) ≈ actual position ✅"]
+    A["Tốc độ SG90<br/>600 deg/s"] --> B["Chuyển động tối đa mỗi tick 40 ms<br/>= 24 deg (giới hạn trên)"]
+    B --> C["max_step mặc định<br/>[10, 10, 10, 10] deg<br/>= 24 x hệ số an toàn 0.41666"]
+    C --> D["Servo hoàn thành trước tick kế tiếp<br/>command(t-1) ≈ vị trí thực ✅"]
 ```
 
-* SG90 speed is about `60 deg / 0.1 s` (`600 deg/s`), i.e. up to `24 deg` per `40 ms` tick at 25 Hz.
-* The default per-tick limits `[10, 10, 10, 10]` deg equal `24 deg x velocity_safety_factor` (`0.41666`), i.e. deliberately **well below the `24 deg` ceiling**, leaving margin for load and voltage sag.
-* The **same limits** apply during teleoperation (data collection) and autonomous deployment, so recorded `action`/`state` pairs match what the policy can produce at run time.
+* Tốc độ SG90 khoảng `60 deg / 0.1 s` (`600 deg/s`), tức tối đa `24 deg` mỗi tick `40 ms` ở 25 Hz.
+* Giới hạn mặc định `[10, 10, 10, 10]` deg bằng `24 deg x velocity_safety_factor` (`0.41666`), tức **thấp hơn
+  đáng kể** giới hạn `24 deg` để dự phòng tải và sụt áp.
+* **Cùng giới hạn** được áp dụng khi teleop (thu dữ liệu) và khi triển khai tự hành, nên các cặp
+  `action`/`state` ghi được luôn khớp với những gì policy có thể tạo ra khi chạy.
 
-### 2. Soft pads on the gripper jaws
+### 2. Đệm mềm trên hàm kẹp
 
-When the gripper closes on an object, the servo is blocked and cannot reach the commanded angle. The commanded value (our "state") then drifts away from the real angle and the servo stalls hard against the object.
+Khi kẹp vào vật, servo bị chặn và không đạt được góc đã lệnh. Giá trị lệnh (đóng vai trò "trạng thái")
+sẽ lệch dần khỏi góc thật trong khi servo bị ghì mạnh vào vật.
 
-Gluing a compliant layer (foam, sponge or rubber) onto the jaw faces lets the jaws keep closing slightly while the pad compresses. This:
+Dán một lớp đàn hồi (xốp, mút hoặc cao su) lên mặt hàm kẹp cho phép hàm tiếp tục tiến thêm một chút khi
+lớp đệm nén lại. Điều này:
 
-* keeps the commanded angle close to the real one,
-* reduces stall current,
-* avoids a large action/state mismatch exactly during the grasp.
+* giữ góc lệnh gần với góc thực,
+* giảm dòng ghì (stall current),
+* tránh sai lệch lớn giữa `action` và `state` ngay tại thời điểm kẹp.
 
-It reduces the mismatch rather than removing it, so **keep the pads' thickness consistent between data collection and deployment**.
+Cách này làm giảm chứ không loại bỏ hoàn toàn sai lệch, nên **cần giữ độ dày lớp đệm nhất quán giữa
+lúc thu dữ liệu và lúc triển khai**.
 
 > [!IMPORTANT]
-> **Values to tune after calibration.** The joint range, home pose and per-tick `max_step` in this README are **defaults for my arm**.
+> **Các giá trị cần hiệu chỉnh sau khi calib.** Dải khớp, tư thế Home và `max_step` mỗi tick trong tài liệu này là
+> **giá trị mặc định cho cánh tay của tác giả**.
 >
-> Run `make calib` on your own arm and edit `robot_config.json` accordingly. Calibration saves the joint bounds, while `max_step` is yours to choose from the servo speed above (keep it below `servo_speed x tick_period x velocity_safety_factor`).
+> Cần chạy `make calib` trên cánh tay thực tế và cập nhật `robot_config.json` tương ứng. Calib lưu giới hạn khớp,
+> còn `max_step` do người dùng chọn dựa trên tốc độ servo ở trên (giữ dưới
+> `servo_speed x tick_period x velocity_safety_factor`).
 >
-> Do this **before** collecting data, so every episode is recorded under the final limits. These values are read by the host-side nodes; the Kaggle training script does not use them.
+> Thực hiện việc này **trước khi** thu dữ liệu để mọi episode đều được ghi trong giới hạn cuối cùng.
+> Các giá trị này được các node phía host đọc; script huấn luyện trên Kaggle không sử dụng chúng.
 
 ---
 
-## 📜 Interface Contracts
+## 📜 Hợp đồng giao diện
 
-### Binary Serial Wire Protocol
+### Giao thức nhị phân trên đường serial
 
 `protocol.py` ⇄ `firmware/main.cpp`
 
-**Frame (6 bytes)**
+**Khung truyền (6 byte)**
 
 | Byte 0 | Byte 1 | Byte 2 | Byte 3 | Byte 4 | Byte 5 |
 | :-: | :-: | :-: | :-: | :-: | :-: |
 | `0xAA` | `s0` | `s1` | `s2` | `s3` | `crc8` |
-| header | joint 0 | joint 1 | joint 2 | joint 3 | checksum |
+| header | khớp 0 | khớp 1 | khớp 2 | khớp 3 | checksum |
 
-* `s_i` is a `uint8` clamped to `[0, 180]`.
-* `crc8`: polynomial `0x07`, init `0x00`, MSB-first, computed over all 5 preceding bytes `[0xAA, s0, s1, s2, s3]`.
+* `s_i` là `uint8`, được clamp trong `[0, 180]`.
+* `crc8`: đa thức `0x07`, giá trị khởi tạo `0x00`, MSB-first, tính trên toàn bộ 5 byte trước đó `[0xAA, s0, s1, s2, s3]`.
 
-**Golden test vectors** (verified by `protocol.py` and `firmware/main.cpp`)
+**Vector kiểm chứng chuẩn** (được `protocol.py` và `firmware/main.cpp` cùng xác nhận)
 
-| Pose | Angles | Frame |
+| Tư thế | Góc | Khung truyền |
 | :-- | :-- | :-- |
 | Home | `[90, 90, 90, 0]` | `AA 5A 5A 5A 00 63` |
 | Zeros | `[0, 0, 0, 0]` | `AA 00 00 00 00 2E` |
 | Max | `[180, 180, 180, 180]` | `AA B4 B4 B4 B4 B1` |
 
-### ONNX Tensor Contract
+### Hợp đồng tensor ONNX
 
 `step4_train_act.py` ⇄ `policy_runner.py`
 
-| Tensor | Name | Dtype | Shape | Normalization |
+| Tensor | Tên | Dtype | Shape | Chuẩn hoá |
 | :-- | :-- | :-- | :-- | :-- |
 | **Input 0** | `observation.images.main` | `float32` | `[B, 1, 3, 288, 352]` | RGB ImageNet `(x/255 - mean) / std` |
 | **Input 1** | `observation.state` | `float32` | `[B, 1, 4]` | `(deg - state_mean) / max(state_std, 1e-6)` |
-| **Output 0** | `action` | `float32` | `[B, chunk_size, 4]` — `chunk_size = 18` với config hiện tại | `pred * action_std + action_mean` (deg) |
+| **Output 0** | `action` | `float32` | `[B, chunk_size, 4]` — `chunk_size = 18` với cấu hình hiện tại | `pred * action_std + action_mean` (deg) |
 
 ---
 
-## ✅ Acceptance Gates & Benchmarks
+## ✅ Cổng nghiệm thu
 
-| Gate | Target Metric | Verification | Status |
+| Cổng | Chỉ số mục tiêu | Cách kiểm chứng | Trạng thái |
 | :-- | :-- | :-- | :-: |
-| **1 · Offline CI** | `ruff` + `mypy` + 4-tier `pytest`/`Hypothesis` 100% pass offline | `make dev-check` | ✅ **Passed** |
-| **2 · Bring-Up & Overfit-N** | Safe calibrated servo range; 3-episode overfit `ValMAE < 1.5 deg` | `make test-hw` · `make calib` · `make overfit` | ✅ **Passed** *(HIL / Sim)* |
-| **3 · Real-Time Latency** | Control loop `25.0 Hz` (`40.0 ms`); ONNX CPU `p95 <= 100.0 ms` (async, delay-compensated) | `make test-policy` | ✅ **Passed** *(`~25 ms`)* |
-| **4 · Fail-Safe Resilience** | Safe `hold_position()` in `<= 500 ms` (MCU) / `<= 1200 ms` (Host) | Fault-injection suite & unplug test | ✅ **Passed** |
-| **5 · End-to-End Task** | Autonomous bottle-cap pick-and-place `>= 80%` (`>= 8/10` trials) | `make deploy-check` | ✅ **Passed** |
+| **1 · CI offline** | `ruff` + `mypy` + 4 tier `pytest`/`Hypothesis` đạt 100 % khi không có phần cứng | `make dev-check` | ✅ **Đạt** |
+| **2 · Bring-up và overfit-N** | Dải servo an toàn sau calib; overfit 3 episode `ValMAE < 1.5 deg` | `make test-hw` · `make calib` · `make overfit` | ✅ **Đạt** *(HIL / Sim)* |
+| **3 · Độ trễ thời gian thực** | Vòng điều khiển `25.0 Hz` (`40.0 ms`); ONNX CPU `p95 <= 100.0 ms` (bất đồng bộ, có bù trễ) | `make test-policy` | ✅ **Đạt** *(`~25 ms`)* |
+| **4 · Chịu lỗi an toàn** | `hold_position()` trong `<= 500 ms` (MCU) / `<= 1200 ms` (host) | Bộ test fault-injection và thử rút cáp | ✅ **Đạt** |
+| **5 · Nhiệm vụ đầu-cuối** | Gắp-đặt nắp chai tự hành `>= 80%` (`>= 8/10` lần) | `make deploy-check` | ✅ **Đạt** |
 
 ---
 
-## 🗂️ Repository Structure
+## 🗂️ Cấu trúc kho mã
 
 ```text
 cheap_arm_act/
-├── README.md                    # Hướng dẫn cộng đồng + kiến trúc (bilingual EN/VI)
-├── Makefile                     # Zero-flag workflow automation (29 target, xem `make help`)
+├── README.md                    # Tài liệu cộng đồng và kiến trúc (song ngữ EN/VI)
+├── Makefile                     # Zero-flag workflow automation (29 lệnh, xem `make help`)
 ├── Dockerfile                   # Multi-stage ROS 2 Humble (base → dev / builder → runtime)
-├── docker-compose.yml           # Offline dev & CI stack (service: vla_arm)
-├── docker-compose.hw.yml        # Hardware overlay (/dev/ttyUSB0, host network cho IP camera)
-├── docker-compose.gpu.yml       # Optional NVIDIA GPU overlay
-├── requirements.txt             # Deps runtime + test (pinned)
-├── requirements-local_train.txt # Thêm torch CPU + onnxscript cho train local
-├── pyproject.toml               # pytest/coverage/ruff config
+├── docker-compose.yml           # Stack dev & CI offline (service: vla_arm)
+├── docker-compose.hw.yml        # Overlay phần cứng (/dev/ttyUSB0, host network cho IP camera)
+├── docker-compose.gpu.yml       # Overlay NVIDIA GPU (tuỳ chọn)
+├── requirements.txt             # Phụ thuộc runtime + test (pinned)
+├── requirements-local_train.txt # Bổ sung torch CPU + onnxscript cho huấn luyện cục bộ
+├── pyproject.toml               # Cấu hình pytest/coverage/ruff
 ├── project_blueprint.txt        # SSOT thiết kế — chỉ dành cho maintainer
-├── .github/workflows/ci.yml     # GitHub Actions: compose-check + ruff + mypy + 4-tier pytest
+├── .github/workflows/ci.yml     # GitHub Actions: compose-check + ruff + mypy + 4 tier pytest
 │
 ├── docs/                        # Ảnh/GIF cho README
-│   ├── demo.gif                 #   demo chạy thật
-│   └── assembly/*.jpg           #   ảnh minh họa lắp ráp (base/shoulder/elbow/gripper)
+│   ├── demo.gif                 #   video demo chạy thật
+│   └── assembly/*.jpg           #   ảnh minh hoạ lắp ráp (base/shoulder/elbow/gripper)
 │
-├── firmware/                    # Pure ESP-IDF / FreeRTOS ESP32 firmware
+├── firmware/                    # Firmware ESP32 thuần ESP-IDF / FreeRTOS
 │   ├── platformio.ini           #   board esp32dev, framework espidf
-│   ├── sdkconfig.esp32dev       #   ESP-IDF config được track để tái lập build
-│   ├── main.cpp                 #   LEDC PWM + CRC-8 parser + watchdog
+│   ├── sdkconfig.esp32dev       #   cấu hình ESP-IDF được lưu để tái lập build
+│   ├── main.cpp                 #   LEDC PWM + parser CRC-8 + watchdog
 │   └── CMakeLists.txt, src/
 │
 ├── scripts/                     # Toàn bộ pipeline (chạy trong container)
-│   ├── step1_test_hardware.py   #   Gate 2a: serial + servo + camera
-│   ├── step2_calib_hardware.py  #   Gate 2b: calib tương tác 25 Hz
-│   ├── step3_0_analyze_raw_data.py #  `make recommend`
+│   ├── step1_test_hardware.py   #   Cổng 2a: serial + servo + camera
+│   ├── step2_calib_hardware.py  #   Cổng 2b: hiệu chuẩn tương tác 25 Hz
+│   ├── step3_0_analyze_raw_data.py # `make recommend`
 │   ├── step3_convert_lerobot.py #   LeRobot v2.1 + train-only stats + audit
-│   ├── step4_train_act.py       #   ACT training + export ONNX
-│   └── step5_test_policy.py     #   Gate 3: ONNX promotion gate
+│   ├── step4_train_act.py       #   Huấn luyện ACT + xuất ONNX
+│   └── step5_test_policy.py     #   Cổng 3: ONNX promotion gate
 │
-└── src/vla_arm_nodes/           # ROS 2 package (ament_python)
-    ├── config/robot_config.json #   ⭐ Single Source of Truth
-    ├── models/                  #   đặt cheap_arm_act.onnx ở đây (không commit)
+└── src/vla_arm_nodes/           # Package ROS 2 (ament_python)
+    ├── config/robot_config.json #   ⭐ Nguồn cấu hình duy nhất
+    ├── models/                  #   đặt cheap_arm_act.onnx tại đây (không commit)
     ├── launch/                  #   collect.launch.py, deploy.launch.py
-    ├── vla_arm_nodes/           #   hexagonal core + 3 node ROS 2
-    │   ├── config_schema.py     #     Pydantic schema (zero rclpy)
-    │   ├── protocol.py          #     CRC-8 wire protocol
-    │   ├── arm_controller.py    #     velocity/bounds clamp
+    ├── vla_arm_nodes/           #   lõi hexagonal + 3 node ROS 2
+    │   ├── config_schema.py     #     schema Pydantic (không import rclpy)
+    │   ├── protocol.py          #     giao thức CRC-8
+    │   ├── arm_controller.py    #     giới hạn tốc độ và không gian làm việc
     │   ├── policy_runner.py     #     ONNX Runtime zero-alloc
-    │   ├── ports.py, adapters.py#     hexagonal ports & adapters
+    │   ├── ports.py, adapters.py#     ports & adapters
     │   └── *_node.py            #     data_collector / mcu_writer / vla_inference
-    └── test/                    #   4-tier offline tests (tier1-4)
+    └── test/                    #   4 tier kiểm thử offline (tier 1-4)
 ```
 
 > [!NOTE]
-> Thư mục **không** có trong git (đã `.gitignore`): `dataset_raw/`, `lerobot_dataset/`,
+> Các thư mục **không** được đưa vào git (đã có trong `.gitignore`): `dataset_raw/`, `lerobot_dataset/`,
 > `act_outputs/`, `runs/`, `build/`, `install/`, `log/`, `*.onnx`, `*.pt`.
 
 ---
 
-## 🩺 Troubleshooting / FAQ
+## 🩺 Xử lý sự cố
 
-| Triệu chứng | Nguyên nhân & cách sửa |
+| Hiện tượng | Nguyên nhân và cách khắc phục |
 | :-- | :-- |
-| `[WARN] Could not open serial port` | Đang chạy **mô phỏng**, servo không quay thật. Kiểm tra `make hw-prep`, đúng port (`SERIAL_PORT=/dev/ttyACM0 make test-hw`), quyền: `sudo usermod -aG dialout $USER` rồi logout/login |
-| WSL 2 không thấy `/dev/ttyUSB0` | Mỗi lần cắm lại ESP32, chạy trong **PowerShell Administrator**: `usbipd attach --wsl --busid <BUSID>` |
-| Camera không mở / frame quá cũ | Sai URL trong **IP Camera Lite**, khác LAN, hoặc không đúng `352x288 @ 25 fps`. Schema **từ chối** `/dev/video*` — chỉ dùng IP camera |
-| `pytest` báo coverage < 75 % | Bạn đang chạy pytest **trên host** (thiếu `rclpy` nên 13 test ROS bị skip). Chạy trong container: `make test` / `make dev-check` |
-| `make test-policy` fail Gate 4 (p95) | Tăng `control.intra_op_num_threads`, đóng app nặng, đặt `control.device = "cpu"`. Ngưỡng là **100 ms** |
-| `ONNX model not found` | Chưa đặt model: copy `cheap_arm_act.onnx` vào `src/vla_arm_nodes/models/` rồi `make clean && make build` |
-| `ModuleNotFoundError: torch` | Train local cần `make install-train` (cài **trong container**) |
-| `make overfit` không đạt `ValMAE < 1.5°` | Dataset quá ít/trùng lặp, hoặc `chunk_size` quá lớn so với episode ngắn. Thu thêm episode, chạy `make recommend` |
-| Servo rè / nóng / gãy răng | Sai **dải xung PWM** (thử `1000–2000 us`), thiếu **nguồn 5V ngoài + GND chung**, hoặc `max_step_per_tick` quá cao |
-| `externally-managed-environment` khi `pip install` | Ubuntu 24.04 chặn pip hệ thống (PEP 668) — dùng `python3 -m venv` hoặc `pipx`, đừng `--break-system-packages` |
+| `[WARN] Could not open serial port` | Chương trình đang **chạy mô phỏng**, servo không quay thật. Kiểm tra `make hw-prep`, đúng cổng (`SERIAL_PORT=/dev/ttyACM0 make test-hw`), quyền truy cập: `sudo usermod -aG dialout $USER` rồi đăng xuất/đăng nhập lại |
+| WSL 2 không thấy `/dev/ttyUSB0` | Mỗi lần cắm lại ESP32, chạy trong **PowerShell có quyền Administrator**: `usbipd attach --wsl --busid <BUSID>` |
+| Camera không mở hoặc frame quá cũ | Sai URL trong **IP Camera Lite**, khác mạng LAN, hoặc không đúng `352x288 @ 25 fps`. Schema **từ chối** `/dev/video*` — chỉ dùng camera IP |
+| `pytest` báo coverage dưới 75 % | Đang chạy pytest **trên host** (thiếu `rclpy` nên 13 test ROS bị bỏ qua). Cần chạy trong container: `make test` / `make dev-check` |
+| `make test-policy` không đạt cổng 4 (p95) | Tăng `control.intra_op_num_threads`, đóng các ứng dụng nặng, đặt `control.device = "cpu"`. Ngưỡng cho phép là **100 ms** |
+| `ONNX model not found` | Chưa có model: sao chép `cheap_arm_act.onnx` vào `src/vla_arm_nodes/models/` rồi chạy `make clean && make build` |
+| `ModuleNotFoundError: torch` | Huấn luyện cục bộ cần `make install-train` (cài **trong container**) |
+| `make overfit` không đạt `ValMAE < 1.5°` | Dataset quá ít hoặc trùng lặp, hoặc `chunk_size` quá lớn so với episode ngắn. Thu thêm episode và chạy `make recommend` |
+| Servo rè / nóng / gãy răng | Sai **dải xung PWM** (thử `1000–2000 us`), thiếu **nguồn 5V ngoài và GND chung**, hoặc `max_step_per_tick` quá cao |
+| Lỗi `externally-managed-environment` khi `pip install` | Ubuntu 24.04 chặn pip hệ thống (PEP 668) — dùng `python3 -m venv` hoặc `pipx`, không dùng `--break-system-packages` |
 
 ---
 
-## 📚 Citation
+## 📚 Trích dẫn
 
-Dùng dự án này cho bài báo / đồ án? Bấm **“Cite this repository”** ở sidebar GitHub (đọc từ `CITATION.cff`).
-Phương pháp ACT là của [Zhao, Kumar & Levine — RSS 2023](https://arxiv.org/abs/2304.13705), hãy cite kèm bài gốc.
+Nếu dự án được áp dụng và tham khảo trong đồ án hoặc công trình nghiên cứu, có thể trích dẫn theo metadata
+trong `CITATION.cff` (GitHub hiển thị nút **“Cite this repository”** ở thanh bên).
+
+Bài báo gốc của phương pháp ACT: [Zhao, Kumar & Levine — RSS 2023](https://arxiv.org/abs/2304.13705).
 
 ---
 
-## 📄 License
+## 📄 Giấy phép
 
 Phát hành theo **Apache License 2.0** — xem [`LICENSE`](LICENSE).
 
-**Bạn được tự do**: dùng cho mục đích cá nhân, học tập, nghiên cứu, **thương mại**; sửa, phân phối lại,
-chia sẻ nguyên bản hoặc đã chỉnh sửa. **Điều kiện duy nhất**: giữ phần copyright + bản license,
-ghi rõ nếu bạn đã sửa đổi (kèm bảo vệ patent cho người dùng). **Không có bất kỳ hạn chế nào** kiểu
-“phi thương mại” hay “phải xin phép”.
+Người dùng được phép sử dụng cho mục đích cá nhân, học tập, nghiên cứu và thương mại; được sửa đổi,
+phân phối lại, chia sẻ nguyên bản hoặc bản đã chỉnh sửa. Điều kiện áp dụng gồm việc giữ nguyên phần
+copyright và bản giấy phép, ghi rõ các thay đổi đã thực hiện, cùng điều khoản bảo vệ patent dành cho
+người dùng.
 
 > [!WARNING]
-> **An toàn là trách nhiệm của bạn.** Đây là dự án giáo dục cho cánh tay servo tự chế;
-> luôn cấp nguồn servo bằng nguồn 5 V riêng đủ dòng, giữ GND chung, và không để cánh tay
-> chạy không giám sát gần người/vật dễ vỡ.
+> **An toàn là trách nhiệm của người vận hành.** Đây là dự án giáo dục cho cánh tay servo tự chế;
+> cần cấp nguồn servo bằng nguồn 5 V riêng đủ dòng, giữ GND chung, và không vận hành cánh tay
+> không giám sát gần người hoặc vật dễ vỡ.
 
 ---
 
 <div align="center">
 
-**Built to make VLA robotics affordable and reproducible. ⭐ Star the repo if it helps you!**
+**Xây dựng để đưa robot VLA đến mức chi phí thấp và có thể tái lập. ⭐ Star repo nếu hữu ích!**
 
 </div>
