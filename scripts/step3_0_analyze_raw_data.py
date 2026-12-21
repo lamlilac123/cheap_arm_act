@@ -235,7 +235,7 @@ def analyze(params: dict[str, Any], eps: float = _EPS_DEG) -> int:
         ("max_idle_run", idle, rec["idle_sec"]),
     ):
         current = params["cfg"][key]
-        now = "chưa đặt" if current is None else f"hiện {current}"
+        now = "chưa đặt" if current is None else f"giá trị hiện tại: {current}"
         print(f'  "{key}": {new_val},'.ljust(30) + f"# {sec:.2f} s | {now}")
     print()
     return 0
