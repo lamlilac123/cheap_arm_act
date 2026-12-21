@@ -5,7 +5,7 @@
 ### Học Vision-Language-Action (VLA) với chi phí **dưới 15 USD**
 
 **Dự án nhập môn Vision-Language-Action và Action Chunking with Transformers (ACT)<br>
-chi phí thấp, tái lập được, kỹ thuật ở mức production.**
+chi phí thấp, tái lập được, chất lượng kỹ thuật chuẩn production.**
 
 <br>
 
@@ -27,8 +27,8 @@ chi phí thấp, tái lập được, kỹ thuật ở mức production.**
 [**Bắt đầu nhanh**](#-bắt-đầu-nhanh) ·
 [**Lệnh make**](#-danh-sách-lệnh-make) ·
 [**Huấn luyện**](#-huấn-luyện-trên-kaggle-khuyến-nghị) ·
-[**Hợp đồng giao diện**](#-hợp-đồng-giao-diện) ·
-[**Cổng nghiệm thu**](#-cổng-nghiệm-thu)
+[**Đặc tả giao tiếp**](#-đặc-tả-giao-tiếp) ·
+[**Tiêu chí nghiệm thu**](#-tiêu-chí-nghiệm-thu)
 
 </div>
 
@@ -38,17 +38,17 @@ chi phí thấp, tái lập được, kỹ thuật ở mức production.**
 
 ## ✨ Điểm nổi bật
 
-Huấn luyện một policy thị giác–vận động (visuomotor) đầu-cuối trên **GPU Kaggle miễn phí**, sau đó
-triển khai trong vòng điều khiển ROS 2 tất định **25 Hz** trên **CPU laptop thông thường**.
+Huấn luyện một policy visuomotor end-to-end (từ ảnh ra hành động) trên **GPU Kaggle miễn phí**, sau đó
+triển khai trong vòng điều khiển ROS 2 ổn định ở **25 Hz** trên **CPU laptop thông thường**.
 
 | | |
 | :-- | :-- |
-| 🧠 **Policy** | ACT: MobileNetV3-Small + CVAE + Transformer, xuất thành một file ONNX tự chứa |
+| 🧠 **Policy** | ACT: MobileNetV3-Small + CVAE + Transformer, xuất ra một file ONNX duy nhất, nhúng sẵn thống kê chuẩn hoá |
 | ⏱️ **Thời gian thực** | Vòng lặp `25.0 Hz` (chu kỳ `40.0 ms`) · suy luận ONNX bất đồng bộ `~25 ms` trên CPU (ngưỡng: p95 `<= 100 ms`) |
 | 🦾 **Robot** | Cánh tay 4 bậc tự do bằng gỗ cắt laser, servo SG90 |
 | 🔌 **Đường truyền** | Giao thức nhị phân có CRC-8 tới vi điều khiển ESP32 thuần **ESP-IDF / FreeRTOS** |
 | 👁️ **Thị giác** | Điện thoại chạy **IP Camera Lite** là cảm biến duy nhất |
-| 🛡️ **An toàn** | Phòng thủ nhiều lớp ở cả hai phía (host + watchdog trên MCU) |
+| 🛡️ **An toàn** | Bảo vệ nhiều lớp ở cả hai phía (host + watchdog trên MCU) |
 
 ---
 
@@ -80,7 +80,7 @@ flowchart LR
     E --> F["📦 cheap_arm_act.onnx<br/>single file,<br/>embedded stats"]
 ```
 
-### (C) Triển khai biên thời gian thực · `make deploy-check`
+### (C) Triển khai thời gian thực trên thiết bị biên · `make deploy-check`
 
 ```mermaid
 flowchart TB
@@ -93,7 +93,7 @@ flowchart TB
     MCU --> ESP["🔧 ESP32 Core 1<br/>500 ms WDT"]
 ```
 
-### 🧱 Trụ cột thiết kế
+### 🧱 Nguyên tắc thiết kế
 
 <table>
 <tr>
@@ -102,7 +102,7 @@ flowchart TB
 **🔷 Kiến trúc hexagonal**<br>
 *(Ports & Adapters)*
 
-Các module lõi (`config_schema.py`, `protocol.py`, `arm_controller.py`, `policy_runner.py`) **không import** `rclpy`, `serial`, `cv2.imshow` hay `torch`, nhờ đó kiểm thử offline hoàn toàn và tất định.
+Các module lõi (`config_schema.py`, `protocol.py`, `arm_controller.py`, `policy_runner.py`) **không import** `rclpy`, `serial`, `cv2.imshow` hay `torch`, nhờ đó kiểm thử hoàn toàn offline, kết quả lặp lại được.
 
 </td>
 <td width="33%" valign="top">
@@ -115,9 +115,9 @@ Host **và** MCU đều tự áp giới hạn và watchdog riêng, nên khi mộ
 </td>
 <td width="33%" valign="top">
 
-**🎯 Không lệch train–serve**
+**🎯 Không sai lệch giữa lúc train và lúc chạy**
 
-Thống kê chuẩn hoá (`state_mean/std`, `action_mean/std`) và hình học đầu vào (`352x288`, `RGB`) chỉ tính trên tập train và được nhúng vào `metadata_props` của ONNX.
+Thống kê chuẩn hoá (`state_mean/std`, `action_mean/std`) và kích thước và hệ màu ảnh đầu vào (`352x288`, `RGB`) chỉ tính trên tập train và được nhúng vào `metadata_props` của ONNX.
 
 </td>
 </tr>
@@ -125,8 +125,8 @@ Thống kê chuẩn hoá (`state_mean/std`, `action_mean/std`) và hình học �
 
 | Lớp | Cơ chế bảo vệ |
 | :-- | :-- |
-| 🖥️ **Host** | Giới hạn tốc độ mỗi tick (`[10, 10, 10, 10]` deg/tick) · clamp theo không gian làm việc · loại bỏ `NaN`/`Inf` · grace khởi động `3.0 s` · watchdog camera `1.2 s` / AI `1.0 s` (`hold_position()`) · heartbeat `150 ms` |
-| 🔧 **MCU (ESP32)** | HAL thuần **ESP-IDF + FreeRTOS**, task ghim Core 1 · LEDC 14-bit (`50 Hz`, `500–2500 us`) · tái đồng bộ cửa sổ trượt `0xAA` theo CRC-8 · watchdog phần cứng `500 ms` **giữ nguyên duty PWM hiện tại** (không nhảy về `0°`) và nháy `GPIO_NUM_2` ở `5 Hz` |
+| 🖥️ **Host** | Giới hạn tốc độ mỗi tick (`[10, 10, 10, 10]` deg/tick) · clamp theo không gian làm việc · loại bỏ `NaN`/`Inf` · thời gian chờ khởi động `3.0 s` · watchdog camera `1.2 s` / AI `1.0 s` (`hold_position()`) · heartbeat `150 ms` |
+| 🔧 **MCU (ESP32)** | HAL viết hoàn toàn bằng **ESP-IDF + FreeRTOS**, task ghim Core 1 · LEDC 14-bit (`50 Hz`, `500–2500 us`) · tự đồng bộ lại bằng cách trượt tìm header `0xAA` và kiểm tra CRC-8 · watchdog phần cứng `500 ms` **giữ nguyên duty cycle PWM hiện tại** (không nhảy về `0°`) và nháy `GPIO_NUM_2` ở `5 Hz` |
 
 ---
 
@@ -370,7 +370,7 @@ make test-hw
 
 # Nếu đang lắp ráp cánh tay, thực hiện mục "Lắp ráp cánh tay" trước
 
-# Hiệu chuẩn 25 Hz tương tác; lưu giới hạn khớp vào robot_config.json
+# Hiệu chuẩn tương tác ở 25 Hz; lưu giới hạn khớp vào robot_config.json
 make calib
 ```
 
@@ -435,7 +435,7 @@ make convert-trim
 > Cần tối thiểu `10` episode hợp lệ để có split stratified `80% train / 10% val / 10% test`.
 > Nếu ít hơn `10`, hệ thống tự động chuyển sang `80% train / 20% val`.
 
-### 4️⃣ Cổng overfit, huấn luyện và triển khai
+### 4️⃣ Bước kiểm tra overfit, huấn luyện và triển khai
 
 ## ☁️ Huấn luyện trên Kaggle (khuyến nghị)
 
@@ -443,7 +443,7 @@ Trong một notebook Kaggle (**GPU T4/P100**):
 
 1. Tải `step4_train_act.py` và thư mục `lerobot_dataset/` (tạo bởi `make convert-trim`) lên dưới dạng **Kaggle Dataset**.
 2. Cài các gói bổ sung.
-3. Chạy cổng sanity gate, sau đó chạy huấn luyện đầy đủ.
+3. Chạy bước kiểm tra nhanh (sanity check), sau đó chạy huấn luyện đầy đủ.
 
 > `--config` là tuỳ chọn trên Kaggle. Nếu không truyền, script đọc giá trị từ `meta/info.json` của dataset
 > (kích thước ảnh, số khớp, `fps`, `chunk_size`, `n_obs_steps`).
@@ -455,7 +455,7 @@ Trong một notebook Kaggle (**GPU T4/P100**):
 ```
 <br>
 
-**Chạy cổng sanity gate trước** (3 episode; augmentation, dropout, weight decay và early stopping được tắt; mục tiêu `ValMAE < 1.5`)
+**Chạy bước kiểm tra nhanh (sanity check) trước** (3 episode; augmentation, dropout, weight decay và early stopping được tắt; mục tiêu `ValMAE < 1.5`)
 <details>
 <summary><b>👉 Lệnh overfit-n (click to expand)</b></summary>
     
@@ -464,7 +464,7 @@ SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đường dẫn tớ
 DATASET_DIR="/kaggle/input/datasets/lerobot_dataset"      # đường dẫn tới lerobot_dataset
 OVERFIT_N=3                                               # số episode dùng cho overfit (vd: 3)
 
-python3 "$SCRIPT_PATH" \
+!python3 "$SCRIPT_PATH" \
   --dataset-dir "$DATASET_DIR" \
   --output-dir /kaggle/working/act_outputs_overfit \
   --visuals-dir /kaggle/working/runs/visuals_overfit \
@@ -523,13 +523,13 @@ NEAR_K=11                                                 # đặt bằng giá t
 <br>
 
 *Default* = giá trị thực tế trong `argparse`; `a` / `b` = khi `--overfit-n > 0` / khi huấn luyện đầy đủ.
-*Current Run* = bộ tham số của model trong kho (`make train` dùng đúng bộ này).
+*Current Run* = bộ tham số của model trong repo (`make train` dùng đúng bộ này).
 
 **① Đầu vào/đầu ra và lịch huấn luyện**
 
 | Tham số | Mặc định | Lần chạy hiện tại | Ý nghĩa |
 | :--- | :--- | :--- | :--- |
-| `--config` | tự động (`VLA_ARM_CONFIG_PATH` → JSON trong kho) | – | Đường dẫn `robot_config.json`; nếu không có trên Kaggle, đọc từ `lerobot_dataset/meta/info.json` |
+| `--config` | tự động (`VLA_ARM_CONFIG_PATH` → JSON trong repo) | – | Đường dẫn `robot_config.json`; nếu không có trên Kaggle, đọc từ `lerobot_dataset/meta/info.json` |
 | `--dataset-dir` | `control.lerobot_dataset_dir` (`lerobot_dataset`) | `.../trim4-full/lerobot_dataset` | Thư mục dataset LeRobot đã chuyển đổi |
 | `--output-dir` | `act_outputs` | `/kaggle/working/act_outputs_trim4_34k` | Thư mục lưu checkpoint, thống kê và log |
 | `--onnx-out` | `control.model_path` (`src/vla_arm_nodes/models/cheap_arm_act.onnx`) | `/kaggle/working/cheap_arm_act_trim4_34k.onnx` | Đường dẫn xuất model ONNX |
@@ -542,7 +542,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--warmup-frac` | `0.05` | `0.05` | Tỉ lệ tổng số bước dùng để warmup learning rate |
 | `--freeze-backbone-epochs` | `0` (luôn `0` khi overfit) | `3` | Đóng băng toàn bộ backbone trong N epoch đầu |
 | `--train-stride` | `1` | `1` | Bước lấy mẫu frame cho cửa sổ huấn luyện |
-| `--overfit-n` | `0` (huấn luyện đầy đủ) | – | Cổng overfit trên N episode cố định (`make overfit` = `3`) |
+| `--overfit-n` | `0` (huấn luyện đầy đủ) | – | Bước kiểm tra overfit trên N episode cố định (`make overfit` = `3`) |
 | `--seed` | `42` | `42` | Seed ngẫu nhiên để tái lập kết quả |
 
 **② Chống overfit và tăng cường dữ liệu**
@@ -554,7 +554,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--drop-path` | `0.0` / `0.10` | `0.08` | Xác suất stochastic depth (drop-path) |
 | `--weight-decay` | `0.0` / `0.05` | `0.03` | AdamW weight decay (bỏ qua bias/norm/embed/pos) |
 | `--state-noise-std` | `0.02` (ép `0` khi overfit) | `0.03` | Độ lệch chuẩn nhiễu Gaussian thêm vào `observation.state` đã chuẩn hoá |
-| `--jitter-frac` | `0.02` | `0.01` | Tỉ lệ tăng cường nhiễu màu/sáng |
+| `--jitter-frac` | `0.02` | `0.01` | Mức biến đổi màu/độ sáng khi tăng cường dữ liệu |
 | `--cutout-prob` | `0.25` | `0.20` | Xác suất micro-cutout trên GPU |
 | `--kl-weight` | `1.0` / `10.0` | `1.0` | Trọng số phân kỳ KL mục tiêu của CVAE |
 | `--kl-warmup-epochs` | `10` / `5` | `12` | Số epoch warmup tuyến tính cho trọng số KL |
@@ -571,7 +571,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | :--- | :--- | :--- | :--- |
 | `--near-k` | `5` | `11` | Số bước đầu của chunk dùng để tính `val_mae_near` |
 | `--best-metric` | `val_mae` | `val_mae_near` | Chỉ số chọn `best.pt` (`val_mae`, `val_mae_step0`, `val_mae_near`, `val_rmse`) |
-| `--ema-decay` | `0.995` | `0.995` | Hệ số suy giảm trung bình động mũ cho bộ trọng số shadow |
+| `--ema-decay` | `0.995` | `0.995` | Hệ số decay của EMA (bản trung bình của trọng số) |
 | `--eval-source` | `both` | `both` | Bộ trọng số dùng để đánh giá: `both`, `ema` hoặc `raw` |
 | `--patience` | `15` (ép `0` khi overfit) | `15` | Số epoch kiên nhẫn cho early stopping (`0` là tắt) |
 | `--min-epochs` | `10` | `18` | Số epoch tối thiểu trước khi early stopping có thể kích hoạt |
@@ -602,7 +602,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 # Cài PyTorch (CPU) và onnxscript trong container — chỉ cần một lần
 make install-train
 
-# Cổng 2: overfit trên 3 episode cố định (mục tiêu ValMAE < 1.5 deg)
+# Mốc 2: overfit trên 3 episode cố định (mục tiêu ValMAE < 1.5 deg)
 make overfit
 
 # Huấn luyện đầy đủ AMP + EMA, xuất ra cheap_arm_act.onnx tự chứa
@@ -629,7 +629,7 @@ make clean && make build
 Cuối cùng, kiểm chứng và triển khai model (đảm bảo phần cứng đã được kết nối):
 
 ```bash
-# Cổng 3 và 5: kiểm chứng metadata ONNX, p95 <= 100 ms, sau đó chạy vòng điều khiển 25 Hz
+# Mốc 3 và 5: kiểm chứng metadata ONNX, p95 <= 100 ms, sau đó chạy vòng điều khiển 25 Hz
 make deploy-check
 ```
 
@@ -689,20 +689,20 @@ Cột **HW** = có cần ESP32 và camera thật hay không.
 | `make typecheck` | `mypy` trên `src/` và `scripts/` | – |
 | `make test` | 4 tier pytest + coverage ≥ 75 % | – |
 | `make ci` | compose-check + lint + typecheck + test | – |
-| `make dev-check` | **Cổng 1**: up + build + ci (offline, không cần phần cứng) | – |
+| `make dev-check` | **Mốc 1**: up + build + ci (offline, không cần phần cứng) | – |
 | `make ensure-hw` | Tự khởi động overlay phần cứng nếu chưa có | 🔌 |
-| `make test-hw` | **Cổng 2a**: CRC-8 serial + 4 servo + FPS camera | 🔌 |
-| `make calib` | **Cổng 2b**: hiệu chuẩn 25 Hz tương tác, lưu `robot_config.json` | 🔌 |
+| `make test-hw` | **Mốc 2a**: CRC-8 serial + 4 servo + FPS camera | 🔌 |
+| `make calib` | **Mốc 2b**: hiệu chuẩn tương tác ở 25 Hz, lưu `robot_config.json` | 🔌 |
 | `make collect` | Teleop và thu episode vào `dataset_raw/` | 🔌 |
 | `make recommend` | Phân tích `dataset_raw/`, gợi ý `chunk_size` / `exec_chunk_steps` / `max_idle_run` | – |
 | `make convert-trim` | Chuyển raw sang LeRobot v2.1, trim idle, kèm `--verify` | – |
 | `make verify-data` | Chỉ chạy lại bước audit dataset (`--verify-only`) | – |
 | `make install-train` | Cài torch (CPU) và onnxscript trong container | – |
-| `make overfit` | **Cổng 2c**: overfit 3 episode (`ValMAE < 1.5°`) | – |
+| `make overfit` | **Mốc 2c**: overfit 3 episode (`ValMAE < 1.5°`) | – |
 | `make train` | Huấn luyện đầy đủ AMP + EMA, xuất `cheap_arm_act.onnx` | – |
-| `make test-policy` | **Cổng 3**: metadata ONNX + zero-alloc + p95 ≤ 100 ms | – |
+| `make test-policy` | **Mốc 3**: metadata ONNX + zero-alloc + p95 ≤ 100 ms | – |
 | `make deploy` | Chạy vòng điều khiển tự hành 25 Hz | 🔌 |
-| `make deploy-check` | **Cổng 5**: `test-policy` rồi `deploy` | 🔌 |
+| `make deploy-check` | **Mốc 5**: `test-policy` rồi `deploy` | 🔌 |
 
 </details>
 
@@ -729,7 +729,7 @@ sau đó chạy lại lệnh `make` tương ứng. Không cần tham số dòng 
 được ưu tiên hơn `serial.port` trong JSON. Chọn thiết bị bằng `SERIAL_PORT`, ví dụ
 `SERIAL_PORT=/dev/ttyACM0 make test-hw` (dùng cùng giá trị cho mọi lệnh trong phiên).
 
-**Khi thay đổi `chunk_size`:** horizon đã được "nướng" vào model, nên sau khi sửa cần dựng lại dataset và huấn luyện lại:
+**Khi thay đổi `chunk_size`:** horizon đã được cố định trong model, nên sau khi sửa cần dựng lại dataset và huấn luyện lại:
 
 ```bash
 make convert-trim                        # dựng lại + audit (episode ngắn hơn chunk_size + n_obs_steps sẽ bị bỏ)
@@ -822,13 +822,13 @@ flowchart LR
 ### 2. Đệm mềm trên hàm kẹp
 
 Khi kẹp vào vật, servo bị chặn và không đạt được góc đã lệnh. Giá trị lệnh (đóng vai trò "trạng thái")
-sẽ lệch dần khỏi góc thật trong khi servo bị ghì mạnh vào vật.
+sẽ lệch dần khỏi góc thật trong khi servo vẫn ép mạnh vào vật.
 
 Dán một lớp đàn hồi (xốp, mút hoặc cao su) lên mặt hàm kẹp cho phép hàm tiếp tục tiến thêm một chút khi
 lớp đệm nén lại. Điều này:
 
 * giữ góc lệnh gần với góc thực,
-* giảm dòng ghì (stall current),
+* giảm dòng kẹt (stall current),
 * tránh sai lệch lớn giữa `action` và `state` ngay tại thời điểm kẹp.
 
 Cách này làm giảm chứ không loại bỏ hoàn toàn sai lệch, nên **cần giữ độ dày lớp đệm nhất quán giữa
@@ -847,7 +847,7 @@ lúc thu dữ liệu và lúc triển khai**.
 
 ---
 
-## 📜 Hợp đồng giao diện
+## 📜 Đặc tả giao tiếp
 
 ### Giao thức nhị phân trên đường serial
 
@@ -863,7 +863,7 @@ lúc thu dữ liệu và lúc triển khai**.
 * `s_i` là `uint8`, được clamp trong `[0, 180]`.
 * `crc8`: đa thức `0x07`, giá trị khởi tạo `0x00`, MSB-first, tính trên toàn bộ 5 byte trước đó `[0xAA, s0, s1, s2, s3]`.
 
-**Vector kiểm chứng chuẩn** (được `protocol.py` và `firmware/main.cpp` cùng xác nhận)
+**Khung mẫu để kiểm tra (test vector)** (được `protocol.py` và `firmware/main.cpp` cùng xác nhận)
 
 | Tư thế | Góc | Khung truyền |
 | :-- | :-- | :-- |
@@ -871,7 +871,7 @@ lúc thu dữ liệu và lúc triển khai**.
 | Zeros | `[0, 0, 0, 0]` | `AA 00 00 00 00 2E` |
 | Max | `[180, 180, 180, 180]` | `AA B4 B4 B4 B4 B1` |
 
-### Hợp đồng tensor ONNX
+### Đặc tả tensor ONNX
 
 `step4_train_act.py` ⇄ `policy_runner.py`
 
@@ -883,23 +883,23 @@ lúc thu dữ liệu và lúc triển khai**.
 
 ---
 
-## ✅ Cổng nghiệm thu
+## ✅ Tiêu chí nghiệm thu
 
-| Cổng | Chỉ số mục tiêu | Cách kiểm chứng | Trạng thái |
+| Mốc | Chỉ số mục tiêu | Cách kiểm chứng | Trạng thái |
 | :-- | :-- | :-- | :-: |
 | **1 · CI offline** | `ruff` + `mypy` + 4 tier `pytest`/`Hypothesis` đạt 100 % khi không có phần cứng | `make dev-check` | ✅ **Đạt** |
 | **2 · Bring-up và overfit-N** | Dải servo an toàn sau calib; overfit 3 episode `ValMAE < 1.5 deg` | `make test-hw` · `make calib` · `make overfit` | ✅ **Đạt** *(HIL / Sim)* |
 | **3 · Độ trễ thời gian thực** | Vòng điều khiển `25.0 Hz` (`40.0 ms`); ONNX CPU `p95 <= 100.0 ms` (bất đồng bộ, có bù trễ) | `make test-policy` | ✅ **Đạt** *(`~25 ms`)* |
-| **4 · Chịu lỗi an toàn** | `hold_position()` trong `<= 500 ms` (MCU) / `<= 1200 ms` (host) | Bộ test fault-injection và thử rút cáp | ✅ **Đạt** |
-| **5 · Nhiệm vụ đầu-cuối** | Gắp-đặt nắp chai tự hành `>= 80%` (`>= 8/10` lần) | `make deploy-check` | ✅ **Đạt** |
+| **4 · Xử lý lỗi an toàn** | `hold_position()` trong `<= 500 ms` (MCU) / `<= 1200 ms` (host) | Bộ test fault-injection và thử rút cáp | ✅ **Đạt** |
+| **5 · Nhiệm vụ hoàn chỉnh (end-to-end)** | Gắp-đặt nắp chai tự hành `>= 80%` (`>= 8/10` lần) | `make deploy-check` | ✅ **Đạt** |
 
 ---
 
-## 🗂️ Cấu trúc kho mã
+## 🗂️ Cấu trúc repo
 
 ```text
 cheap_arm_act/
-├── README.md                    # Tài liệu cộng đồng và kiến trúc (song ngữ EN/VI)
+├── README.md                    # Tài liệu cộng đồng và kiến trúc
 ├── Makefile                     # Zero-flag workflow automation (29 lệnh, xem `make help`)
 ├── Dockerfile                   # Multi-stage ROS 2 Humble (base → dev / builder → runtime)
 ├── docker-compose.yml           # Stack dev & CI offline (service: vla_arm)
@@ -922,12 +922,12 @@ cheap_arm_act/
 │   └── CMakeLists.txt, src/
 │
 ├── scripts/                     # Toàn bộ pipeline (chạy trong container)
-│   ├── step1_test_hardware.py   #   Cổng 2a: serial + servo + camera
-│   ├── step2_calib_hardware.py  #   Cổng 2b: hiệu chuẩn tương tác 25 Hz
+│   ├── step1_test_hardware.py   #   Mốc 2a: serial + servo + camera
+│   ├── step2_calib_hardware.py  #   Mốc 2b: hiệu chuẩn tương tác 25 Hz
 │   ├── step3_0_analyze_raw_data.py # `make recommend`
 │   ├── step3_convert_lerobot.py #   LeRobot v2.1 + train-only stats + audit
 │   ├── step4_train_act.py       #   Huấn luyện ACT + xuất ONNX
-│   └── step5_test_policy.py     #   Cổng 3: ONNX promotion gate
+│   └── step5_test_policy.py     #   Mốc 3: ONNX promotion gate
 │
 └── src/vla_arm_nodes/           # Package ROS 2 (ament_python)
     ├── config/robot_config.json #   ⭐ Nguồn cấu hình duy nhất
@@ -957,7 +957,7 @@ cheap_arm_act/
 | WSL 2 không thấy `/dev/ttyUSB0` | Mỗi lần cắm lại ESP32, chạy trong **PowerShell có quyền Administrator**: `usbipd attach --wsl --busid <BUSID>` |
 | Camera không mở hoặc frame quá cũ | Sai URL trong **IP Camera Lite**, khác mạng LAN, hoặc không đúng `352x288 @ 25 fps`. Schema **từ chối** `/dev/video*` — chỉ dùng camera IP |
 | `pytest` báo coverage dưới 75 % | Đang chạy pytest **trên host** (thiếu `rclpy` nên 13 test ROS bị bỏ qua). Cần chạy trong container: `make test` / `make dev-check` |
-| `make test-policy` không đạt cổng 4 (p95) | Tăng `control.intra_op_num_threads`, đóng các ứng dụng nặng, đặt `control.device = "cpu"`. Ngưỡng cho phép là **100 ms** |
+| `make test-policy` không đạt mốc 4 (p95) | Tăng `control.intra_op_num_threads`, đóng các ứng dụng nặng, đặt `control.device = "cpu"`. Ngưỡng cho phép là **100 ms** |
 | `ONNX model not found` | Chưa có model: sao chép `cheap_arm_act.onnx` vào `src/vla_arm_nodes/models/` rồi chạy `make clean && make build` |
 | `ModuleNotFoundError: torch` | Huấn luyện cục bộ cần `make install-train` (cài **trong container**) |
 | `make overfit` không đạt `ValMAE < 1.5°` | Dataset quá ít hoặc trùng lặp, hoặc `chunk_size` quá lớn so với episode ngắn. Thu thêm episode và chạy `make recommend` |
