@@ -161,7 +161,7 @@ Tất cả khớp dùng LEDC PWM `50 Hz`, 14-bit, **`500–2500 us`**.
 > [!TIP]
 > Dải xung này **có thể thay đổi**. Nếu servo chỉ nhận dải hẹp hơn (nhiều mẫu SG90 clone chỉ nhận
 > **`1000–2000 us`**), không nên cấp nguồn ngay — xem mục **“Đổi dải xung PWM”** trong
-> *Bảng cấu hình nhanh* ở cuối tài liệu.
+> *Bảng giải đáp cấu hình* ở cuối tài liệu.
 
 | Tín hiệu / Khớp | GPIO | Kênh LEDC | Dải góc (deg) | Home (deg) |
 | :-- | :-- | :-- | :-: | :-: |
@@ -262,7 +262,7 @@ Góc hiện tại được hiển thị trên dòng trạng thái của terminal
 
 > **Cảnh báo:**
 > `[` `]` `H` `h` `+` `-` chỉ sửa **bản nháp**; chỉ khi nhấn `v`/`S` mới ghi ra `robot_config.json`.
-> Nếu **nới rộng** `joint_min`/`joint_max` thì phải **nạp lại firmware** (xem *Bảng cấu hình nhanh*).
+> Nếu **nới rộng** `joint_min`/`joint_max` thì phải **nạp lại firmware** (xem *Bảng giải đáp cấu hình*).
 
 </details>
 
@@ -432,6 +432,9 @@ make convert-trim
 > [!TIP]
 > Cần tối thiểu `10` episode hợp lệ để có split stratified `80% train / 10% val / 10% test`.
 > Nếu ít hơn `10`, hệ thống tự động chuyển sang `80% train / 20% val`.
+>
+> **Chất lượng dữ liệu quyết định `make overfit`**: thu đủ đa dạng (vị trí vật, hướng kẹp) nhưng giữ
+> **nguyên bố cục camera, ánh sáng và nền bàn** giữa các episode; tránh nhiều episode gần như trùng nhau.
 
 ### 4️⃣ Bước kiểm tra overfit, huấn luyện và triển khai
 
@@ -611,9 +614,10 @@ make train
 ```
 
 > [!TIP]
-> Huấn luyện trên CPU **rất chậm** (`make overfit` mất vài chục phút). Nếu có GPU NVIDIA, dùng `make up-gpu`
-> và cài PyTorch bản CUDA (bỏ `--extra-index-url .../whl/cpu` trong `requirements-local_train.txt`);
-> phương án nhanh nhất là huấn luyện trên **Kaggle** như mục trên.
+> Huấn luyện trên CPU **rất chậm** (`make overfit` mất vài chục phút). Nếu có GPU NVIDIA: `make up-gpu`
+> rồi cài PyTorch bản CUDA bằng cách bỏ `--extra-index-url https://download.pytorch.org/whl/cpu`
+> trong target **`install-train` của `Makefile`** (`requirements-local_train.txt` chỉ ghim phiên bản,
+> không chứa `--extra-index-url`). Phương án nhanh nhất vẫn là huấn luyện trên **Kaggle** như mục trên.
 
 ---
 
@@ -712,10 +716,10 @@ Cột **HW** = có cần ESP32 và camera thật hay không.
 
 ---
 
-## 🛠️ Bảng cấu hình nhanh
+## 🛠️ Bảng giải đáp cấu hình
 
-Hầu như mọi tham số nằm trong **một file**: `src/vla_arm_nodes/config/robot_config.json`. Chỉnh file này,
-sau đó chạy lại target tương ứng trong Makefile. Không cần tham số dòng lệnh, không cần khởi động lại container.
+Hầu như mọi câu hỏi về cấu hình đều nằm trong **một file**: `src/vla_arm_nodes/config/robot_config.json`.
+Chỉnh file này, sau đó chạy lại target tương ứng trong Makefile. Không cần tham số dòng lệnh, không cần khởi động lại container.
 
 | Muốn thay đổi | Sửa trong `robot_config.json` | Sau đó chạy |
 | :-- | :-- | :-- |
@@ -730,10 +734,11 @@ sau đó chạy lại target tương ứng trong Makefile. Không cần tham s�
 được ưu tiên hơn `serial.port` trong JSON. Chọn thiết bị bằng `SERIAL_PORT`, ví dụ
 `SERIAL_PORT=/dev/ttyACM0 make test-hw` (dùng cùng giá trị cho mọi target trong phiên).
 
-**Khi thay đổi `chunk_size`:** horizon đã được cố định trong model, nên sau khi sửa cần convert lại dataset và huấn luyện lại:
+**Khi thay đổi `chunk_size`:** horizon đã được cố định trong model, nên sau khi sửa cần convert lại dataset rồi huấn luyện lại:
 
 ```bash
-make convert-trim                        # convert lại + audit (episode ngắn hơn chunk_size + n_obs_steps sẽ bị bỏ)
+make convert-trim      # luôn chạy --overwrite --verify: xoá và dựng lại dataset
+                       # (episode ngắn hơn chunk_size + n_obs_steps sẽ bị bỏ)
 make overfit && make train && make test-policy
 ```
 
@@ -954,16 +959,11 @@ cheap_arm_act/
 
 | Hiện tượng | Nguyên nhân và cách khắc phục |
 | :-- | :-- |
-| `[WARN] Could not open serial port` | Chương trình đang **chạy mô phỏng**, servo không quay thật. Kiểm tra `make hw-prep`, đúng cổng (`SERIAL_PORT=/dev/ttyACM0 make test-hw`), quyền truy cập: `sudo usermod -aG dialout $USER` rồi đăng xuất/đăng nhập lại |
 | WSL 2 không thấy `/dev/ttyUSB0` | Mỗi lần cắm lại ESP32, chạy trong **PowerShell có quyền Administrator**: `usbipd attach --wsl --busid <BUSID>` |
 | Camera không mở hoặc frame quá cũ | Sai URL trong **IP Camera Lite**, khác mạng LAN, hoặc không đúng `352x288 @ 25 fps`. Schema **từ chối** `/dev/video*` — chỉ dùng camera IP |
-| `pytest` báo coverage dưới 75 % | Đang chạy pytest **trên host** (thiếu `rclpy` nên 13 test ROS bị bỏ qua). Cần chạy trong container: `make test` / `make dev-check` |
-| `make test-policy` không đạt **Gate 3** (p95) | Tăng `control.intra_op_num_threads`, đóng các ứng dụng nặng, đặt `control.device = "cpu"`. Ngưỡng cho phép là **100 ms** |
 | `ONNX model not found` | Chưa có model: sao chép `cheap_arm_act.onnx` vào `src/vla_arm_nodes/models/` rồi chạy `make clean && make build` |
 | `ModuleNotFoundError: torch` | Huấn luyện cục bộ cần `make install-train` (cài **trong container**) |
-| `make overfit` không đạt `ValMAE < 1.5°` | Dataset quá ít hoặc trùng lặp, hoặc `chunk_size` quá lớn so với episode ngắn. Thu thêm episode và chạy `make recommend` |
 | Servo rè / nóng / gãy răng | Sai **dải xung PWM** (thử `1000–2000 us`), thiếu **nguồn 5V ngoài và GND chung**, hoặc `max_step_per_tick` quá cao |
-| Lỗi `externally-managed-environment` khi `pip install` | Ubuntu 24.04 chặn pip hệ thống (PEP 668) — dùng `python3 -m venv` hoặc `pipx`, không dùng `--break-system-packages` |
 
 ---
 
@@ -971,8 +971,6 @@ cheap_arm_act/
 
 Nếu dự án được áp dụng và tham khảo trong đồ án hoặc công trình nghiên cứu, có thể trích dẫn theo metadata
 trong `CITATION.cff` (GitHub hiển thị nút **“Cite this repository”** ở thanh bên).
-
-Bài báo gốc của phương pháp ACT: [Zhao, Kumar & Levine — RSS 2023](https://arxiv.org/abs/2304.13705).
 
 ---
 
