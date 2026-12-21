@@ -23,7 +23,7 @@
 [**Wiring**](#-hardware-wiring-camera--workspace) ·
 [**Lắp ráp**](#-lắp-ráp-cánh-tay) ·
 [**Quickstart**](#-quickstart) ·
-[**Training**](#-training-on-kaggle) ·
+[**Training**](#-training-on-kaggle-recommended) ·
 [**Contracts**](#-interface-contracts) ·
 [**Gates**](#-acceptance-gates--benchmarks)
 
@@ -65,7 +65,7 @@ flowchart LR
     MCU -- "6-byte CRC-8<br/>Serial @ 115200 baud" --> ESP["🔧 ESP32 Core 1<br/>LEDC PWM → 4x SG90"]
 ```
 
-### (B) Leakage-Free Training & Export · make recommend → make convert-trim → step4_train_act.py
+### (B) Leakage-Free Training & Export · `make recommend` → `make convert-trim` → `step4_train_act.py`
 
 ```mermaid
 flowchart LR
@@ -149,7 +149,12 @@ Normalization statistics (`state_mean/std`, `action_mean/std`) and input geometr
 
 ### 1. ESP32 Pinout & LEDC PWM Mapping
 
-All joints use `50 Hz`, 14-bit, `500–2500 us` LEDC PWM.
+All joints use `50 Hz`, 14-bit, **`500–2500 us`** LEDC PWM.
+
+> [!TIP]
+> Dải xung này **đổi được**. Nếu servo của bạn chỉ nhận dải hẹp hơn (rất nhiều SG90 clone chỉ ăn
+> **`1000–2000 us`**), đừng cấp nguồn vội — xem mục **“Đổi dải xung PWM”** trong
+> *Configuration Cheat-Sheet* ở cuối README trước.
 
 | Signal / Joint | GPIO | LEDC Channel | Range (deg) | Home (deg) |
 | :-- | :-- | :-- | :-: | :-: |
@@ -173,6 +178,11 @@ Set the stream URL once in `src/vla_arm_nodes/config/robot_config.json`:
   "source": "http://192.168.3.102:8081"
 }
 ```
+
+> [!NOTE]
+> `192.168.3.102` là **IP mẫu của tác giả**. Hãy thay bằng IP điện thoại của bạn
+> (xem trong app IP Camera Lite). Không cần sửa `Makefile`, `Dockerfile` hay `docker-compose*.yml`
+> — mọi lệnh `make` đều đọc lại file JSON này.
 
 All commands (`make test-hw`, `make calib`, `make collect`, `make deploy`) read this file automatically, with zero CLI flags.
 
@@ -347,21 +357,22 @@ make collect
 
 <br>
 
-Using auto-recommended values before convert (max_idle_run, exec_chunk_steps, chunk_size)
+Lấy gợi ý tự động **trước khi convert** (`max_idle_run`, `exec_chunk_steps`, `chunk_size`):
 
 ```bash
 make recommend
 ```
 
-After that, open (src/vla_arm_nodes/config/robot_config.json) to change chunk_size and max_idle_run following to the recommendation
+Then open `src/vla_arm_nodes/config/robot_config.json` and set `control.chunk_size` and `control.max_idle_run` to the recommended values.
 
 <br>
 <br>
 
-After adjusting max-idle-run and chunk_size values, we need to convert dataset_raw into lerobot_dataset 
+After adjusting `max_idle_run` and `chunk_size`, convert `dataset_raw/` into `lerobot_dataset/`:
 
 ```bash
-# Convert to LeRobot v2.1 (Parquet + MP4 + train-only stats) and verify, remove same frames (max 3 same frame)
+# Convert to LeRobot v2.1 (Parquet + MP4 + train-only stats) and verify,
+# cắt các đoạn đứng yên bên trong episode theo control.max_idle_run (JSON, hiện = 4 frame)
 make convert-trim
 ```
 
@@ -535,8 +546,8 @@ Almost everything lives in **one file**: `src/vla_arm_nodes/config/robot_config.
 | :-- | :-- | :-- |
 | Smartphone IP camera URL | `camera.source` | `make test-hw` |
 | Joint limits / home pose / step size / key map | `arm.joint_min`, `arm.joint_max`, `arm.home_pose`, `arm.max_step_per_tick`, `arm.key_map` (or run `make calib`) | `make test-hw` |
-| ACT action horizon | `control.chunk_size` (default `20`; e.g. `45` = 1.8 s at 25 Hz) | re-convert with `--overwrite`, **retrain**, `make test-policy` |
-| Actions executed per chunk (`n_action_steps`) | `control.exec_chunk_steps` (default `11`; tested range `5 < n < chunk_size`) | `make test-policy` (inference-time only, **no retrain**) |
+| ACT action horizon | `control.chunk_size` — **giá trị trong `robot_config.json` (hiện `18` = 0.72 s at 25 Hz)**; `make recommend` gợi ý số này | re-convert (`make convert-trim`), **retrain**, `make test-policy` |
+| Actions executed per chunk (`n_action_steps`) | `control.exec_chunk_steps` — trong `robot_config.json` (hiện `11` = 0.44 s); bắt buộc `max_idle_run < exec_chunk_steps < chunk_size` | `make test-policy` (inference-time only, **no retrain**) |
 | ONNX location / provider | `control.model_path`, `control.device` | `make test-policy` |
 | ROS topic / dataset folders | `control.ros_topic`, `control.dataset_raw_dir`, `control.lerobot_dataset_dir` | `make collect` |
 
@@ -545,16 +556,57 @@ Almost everything lives in **one file**: `src/vla_arm_nodes/config/robot_config.
 **Changing `chunk_size`:** the horizon is baked into the trained model, so after editing it you must rebuild the dataset and retrain:
 
 ```bash
-python3 scripts/step3_convert_lerobot.py --verify --overwrite   # episodes shorter than chunk_size + n_obs_steps frames are skipped
+make convert-trim                        # rebuild + audit (episodes shorter than chunk_size + n_obs_steps are skipped)
 make overfit && make train && make test-policy
 ```
 
 The value is stored in `lerobot_dataset/meta/info.json`, so a Kaggle run without `--config` trains with the same horizon automatically.
 
-**The only file you may need to edit by hand is `firmware/main.cpp`**, and only if your wiring differs from the table above (GPIO pins, `PWM_MIN_US` / `PWM_MAX_US`). Its `HOME_ANGLES`, `JOINT_MIN` and `JOINT_MAX` are the full safe SG90 envelope and are verified against the Python defaults by the test suite, so leave them as they are: your calibrated limits from `make calib` are enforced on the host.
+> [!NOTE]
+> Giá trị mặc định khai báo trong `config_schema.py` (vd. `chunk_size = 15`, home pose `[90, 90, 90, 0]`)
+> chỉ là **fallback generic** cho một cánh tay SG90 bất kỳ. **Single Source of Truth luôn là
+> `robot_config.json`** — mọi lệnh `make` đọc file này trước.
+
+**Chỉ có `firmware/main.cpp` là cần sửa tay, và chỉ khi:**
+
+1. **Wiring của bạn khác** bảng GPIO phía trên → sửa `SERVO_GPIOS` / `PWM_MIN_US` / `PWM_MAX_US`.
+2. **Bạn nới rộng giới hạn khớp** → sửa `HOME_ANGLES` / `JOINT_MIN` / `JOINT_MAX` cho khớp `robot_config.json` (xem callout dưới).
+3. **Servo của bạn nhận dải xung khác** (vd. `1000–2000 us` thay vì `500–2500 us`) → sửa `PWM_MIN_US` / `PWM_MAX_US` **và** `arm.pwm_min_us` / `arm.pwm_max_us` (xem callout dưới).
+
+> [!IMPORTANT]
+> **Firmware clamp cứng ở `HOME_ANGLES` / `JOINT_MIN` / `JOINT_MAX` (compile-time), không đọc JSON.**
+> Hiện tại 3 mảng này **giống hệt** `robot_config.json` (`{70,40,120,5}` / `{0,40,115,5}` / `{140,100,165,20}`)
+> và **tier-3 test assert hai bên bằng nhau** (`test_protocol_and_config_constants_match_firmware_main_cpp`).
+>
+> Vì vậy nếu bạn chạy `make calib` rồi lưu giới hạn **rộng hơn** envelope này:
+> * Host vẫn gửi được góc mới, nhưng **MCU sẽ clamp về envelope cũ** → bạn mất phần vừa nới.
+> * Muốn nới thật: sửa 3 mảng trong `firmware/main.cpp` → `(cd firmware && pio run -t upload)` → chạy lại test.
+>
+> Nếu chỉ **thu hẹp** giới hạn (an toàn hơn), host đã clamp đủ và **không cần** nạp lại firmware.
+
+**Đổi dải xung PWM (servo của bạn khác chuẩn SG90).**
+
+> [!CAUTION]
+> **Đổi dải xung PWM khi servo không nhận `500–2500 us`** (ví dụ SG90 clone chỉ ăn `1000–2000 us`).
+>
+> Firmware map **tuyến tính** góc lệnh `0–180°` → xung `[PWM_MIN_US, PWM_MAX_US]`. Nếu servo thật chỉ
+> nhận `1000–2000 us` mà bạn vẫn để `500–2500 us`, lệnh `0°` / `180°` sẽ phát xung **ngoài dải servo chịu
+> được** → servo kêu rè, nóng, kẹt cứng hoặc gãy bánh răng ngay từ lần `make test-hw` đầu tiên.
+>
+> **Cách sửa** (làm khi **chưa gắn horn / chưa lắp tay**):
+> 1. `firmware/main.cpp`: `constexpr uint32_t PWM_MIN_US = 1000;` và `PWM_MAX_US = 2000;`
+> 2. Sửa **cùng giá trị** trong `src/vla_arm_nodes/config/robot_config.json` → `arm.pwm_min_us`,
+>    `arm.pwm_max_us` (schema bắt `400 ≤ min < max ≤ 2600`, sai là host báo lỗi ngay).
+> 3. `(cd firmware && pio run -t upload)` → chạy lại `make test-hw`, rồi `make calib`.
+>
+> Không chắc dải xung của servo? Xem datasheet, hoặc thử **an toàn nhất là `1000–2000 us`** trước.
+> Nếu servo thật **rộng hơn** dải bạn chọn, tay sẽ không đi hết tầm vật lý → chạy lại `make calib`
+> để đặt lại `joint_min` / `joint_max`.
 
 > [!NOTE]
-> `arm.pwm_min_us`, `arm.pwm_max_us`, `arm.pwm_freq_hz` and `serial.mcu_watchdog_timeout_ms` are validated on the host but are **not sent to the ESP32**: the firmware has its own compile-time constants. Change them in `firmware/main.cpp` if you really need to.
+> `arm.pwm_min_us`, `arm.pwm_max_us`, `arm.pwm_freq_hz` and `serial.mcu_watchdog_timeout_ms` are validated on the host but are **not sent to the ESP32**: the firmware has its own compile-time constants.
+> ⇒ Dải xung phải sửa **ở cả hai nơi** cho khớp nhau: **firmware quyết định xung thật**, còn JSON để host
+> validate và để `make calib` / tài liệu của bạn nhất quán.
 
 ---
 
@@ -632,7 +684,7 @@ It reduces the mismatch rather than removing it, so **keep the pads' thickness c
 | :-- | :-- | :-- | :-- | :-- |
 | **Input 0** | `observation.images.main` | `float32` | `[B, 1, 3, 288, 352]` | RGB ImageNet `(x/255 - mean) / std` |
 | **Input 1** | `observation.state` | `float32` | `[B, 1, 4]` | `(deg - state_mean) / max(state_std, 1e-6)` |
-| **Output 0** | `action` | `float32` | `[B, 20, 4]` | `pred * action_std + action_mean` (deg) |
+| **Output 0** | `action` | `float32` | `[B, chunk_size, 4]` — `chunk_size = 18` với config hiện tại | `pred * action_std + action_mean` (deg) |
 
 ---
 
