@@ -15,6 +15,7 @@
 ![ROS 2](https://img.shields.io/badge/ROS%202-Humble-22314E?style=flat-square&logo=ros&logoColor=white)
 ![ESP32](https://img.shields.io/badge/ESP32-ESP--IDF%20%2B%20FreeRTOS-E7352C?style=flat-square&logo=espressif&logoColor=white)
 ![ONNX](https://img.shields.io/badge/ONNX-Runtime-005CED?style=flat-square&logo=onnx&logoColor=white)
+![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)
 
 <br>
 
@@ -232,10 +233,10 @@ make calib
 
 Góc hiện tại hiển thị trên dòng trạng thái của terminal (chú ý đúng khớp và góc).
 
-> Bấm `?` bất cứ lúc nào để in lại bảng phím (gồm cả phím nâng cao: chọn khớp, sửa limit, lưu config).
+> Bấm `?` bất cứ lúc nào để in lại bảng phím đầy đủ.
 
 <details>
-<summary><b>👉 Phím nâng cao của <code>make calib</code></b> (click to expand)</summary>
+<summary><b>👉 Ý nghĩa các phím khi dùng <code>make calib</code></b> (click to expand)</summary>
 <br>
 
 | Phím | Tác dụng | Ghi chú |
@@ -420,30 +421,6 @@ make convert-trim
 
 ### 4️⃣ Overfit sanity gate, training & deployment
 
-## 💻 Local Training 
-
-> [!IMPORTANT]
-> **Chạy `make install-train` trước**, nếu không sẽ báo `ModuleNotFoundError: torch`.
-> Lệnh này cài PyTorch (CPU wheel) + `onnxscript` **trong container** (không đụng host), chỉ cần 1 lần.
-
-```bash
-# Cài PyTorch (CPU) + onnxscript trong container — chỉ cần 1 lần
-make install-train
-
-# Gate 2: overfit 3 fixed episodes (must reach ValMAE < 1.5 deg)
-make overfit
-
-# Full AMP + EMA training -> exports a self-contained cheap_arm_act.onnx
-make train
-```
-
-> [!TIP]
-> CPU train **rất chậm** (`make overfit` vài chục phút). Có GPU NVIDIA? Dùng `make up-gpu` rồi cài
-> torch bản CUDA (sửa `requirements-local_train.txt` bỏ `--extra-index-url .../whl/cpu`) — hoặc nhanh nhất
-> là train trên **Kaggle** như mục dưới.
-
----
-
 ## ☁️ Training on Kaggle (Recommended)
 
 In a Kaggle notebook (**GPU T4/P100**):
@@ -528,9 +505,8 @@ NEAR_K=11                                                 # đổi thành giá t
 <summary><b>📋 All training flags</b> (click to expand)</summary>
 <br>
 
-**Đọc bảng này thế nào:** cột *Default* = giá trị thật trong `argparse` của `step4_train_act.py`.
-Ký hiệu `a` / `b` = **`a` khi `--overfit-n > 0`** (sanity gate) / **`b` khi train full**.
-Cột *Current Run* = bộ tham số đang dùng cho model trong repo (`make train` cũng dùng đúng bộ này).
+*Default* = giá trị thật trong `argparse`; `a` / `b` = khi `--overfit-n > 0` / khi train full.
+*Current Run* = bộ tham số của model trong repo (`make train` dùng đúng bộ này).
 
 **① I/O & lịch train**
 
@@ -599,6 +575,32 @@ Cột *Current Run* = bộ tham số đang dùng cho model trong repo (`make tra
 <br>
 <br>
 
+---
+
+## 💻 Local Training 
+
+> [!IMPORTANT]
+> **Chạy `make install-train` trước**, nếu không sẽ báo `ModuleNotFoundError: torch`.
+> Lệnh này cài PyTorch (CPU wheel) + `onnxscript` **trong container** (không đụng host), chỉ cần 1 lần.
+
+```bash
+# Cài PyTorch (CPU) + onnxscript trong container — chỉ cần 1 lần
+make install-train
+
+# Gate 2: overfit 3 fixed episodes (must reach ValMAE < 1.5 deg)
+make overfit
+
+# Full AMP + EMA training -> exports a self-contained cheap_arm_act.onnx
+make train
+```
+
+> [!TIP]
+> CPU train **rất chậm** (`make overfit` vài chục phút). Có GPU NVIDIA? Dùng `make up-gpu` rồi cài
+> torch bản CUDA (sửa `requirements-local_train.txt` bỏ `--extra-index-url .../whl/cpu`) — hoặc nhanh nhất
+> là train trên **Kaggle** như mục trên.
+
+---
+
 ### 🚢 Deploy
 
 After training, download `cheap_arm_act.onnx` from Kaggle, place it at `src/vla_arm_nodes/models/cheap_arm_act.onnx`
@@ -635,9 +637,6 @@ make deploy-check
 | `record_video` | `true` khi chạy thật | Bật/tắt ghi video |
 | `video_dir` | `act_outputs/deploy_videos` | Thư mục đầu ra |
 | `video_overlay` | `true` | Vẽ overlay (góc khớp, latency, mode) lên frame |
-| `video_codec` | `auto` | `auto` → `mp4v` → `avc1` → `MJPG` (fallback cho Docker headless) |
-| `enable_home_hotkey` | `true` khi chạy thật | Bật phím `r` (cần TTY) |
-| `home_settle_s` | `1.0` | Thời gian giữ ở Home trước khi chạy tiếp |
 
 ```bash
 # Tắt ghi hình giữa phiên (ví dụ khi benchmark)
@@ -914,6 +913,46 @@ cheap_arm_act/
 > [!NOTE]
 > Thư mục **không** có trong git (đã `.gitignore`): `dataset_raw/`, `lerobot_dataset/`,
 > `act_outputs/`, `runs/`, `build/`, `install/`, `log/`, `*.onnx`, `*.pt`.
+
+---
+
+## 🩺 Troubleshooting / FAQ
+
+| Triệu chứng | Nguyên nhân & cách sửa |
+| :-- | :-- |
+| `[WARN] Could not open serial port` | Đang chạy **mô phỏng**, servo không quay thật. Kiểm tra `make hw-prep`, đúng port (`SERIAL_PORT=/dev/ttyACM0 make test-hw`), quyền: `sudo usermod -aG dialout $USER` rồi logout/login |
+| WSL 2 không thấy `/dev/ttyUSB0` | Mỗi lần cắm lại ESP32, chạy trong **PowerShell Administrator**: `usbipd attach --wsl --busid <BUSID>` |
+| Camera không mở / frame quá cũ | Sai URL trong **IP Camera Lite**, khác LAN, hoặc không đúng `352x288 @ 25 fps`. Schema **từ chối** `/dev/video*` — chỉ dùng IP camera |
+| `pytest` báo coverage < 75 % | Bạn đang chạy pytest **trên host** (thiếu `rclpy` nên 13 test ROS bị skip). Chạy trong container: `make test` / `make dev-check` |
+| `make test-policy` fail Gate 4 (p95) | Tăng `control.intra_op_num_threads`, đóng app nặng, đặt `control.device = "cpu"`. Ngưỡng là **100 ms** |
+| `ONNX model not found` | Chưa đặt model: copy `cheap_arm_act.onnx` vào `src/vla_arm_nodes/models/` rồi `make clean && make build` |
+| `ModuleNotFoundError: torch` | Train local cần `make install-train` (cài **trong container**) |
+| `make overfit` không đạt `ValMAE < 1.5°` | Dataset quá ít/trùng lặp, hoặc `chunk_size` quá lớn so với episode ngắn. Thu thêm episode, chạy `make recommend` |
+| Servo rè / nóng / gãy răng | Sai **dải xung PWM** (thử `1000–2000 us`), thiếu **nguồn 5V ngoài + GND chung**, hoặc `max_step_per_tick` quá cao |
+| `externally-managed-environment` khi `pip install` | Ubuntu 24.04 chặn pip hệ thống (PEP 668) — dùng `python3 -m venv` hoặc `pipx`, đừng `--break-system-packages` |
+
+---
+
+## 📚 Citation
+
+Dùng dự án này cho bài báo / đồ án? Bấm **“Cite this repository”** ở sidebar GitHub (đọc từ `CITATION.cff`).
+Phương pháp ACT là của [Zhao, Kumar & Levine — RSS 2023](https://arxiv.org/abs/2304.13705), hãy cite kèm bài gốc.
+
+---
+
+## 📄 License
+
+Phát hành theo **Apache License 2.0** — xem [`LICENSE`](LICENSE).
+
+**Bạn được tự do**: dùng cho mục đích cá nhân, học tập, nghiên cứu, **thương mại**; sửa, phân phối lại,
+chia sẻ nguyên bản hoặc đã chỉnh sửa. **Điều kiện duy nhất**: giữ phần copyright + bản license,
+ghi rõ nếu bạn đã sửa đổi (kèm bảo vệ patent cho người dùng). **Không có bất kỳ hạn chế nào** kiểu
+“phi thương mại” hay “phải xin phép”.
+
+> [!WARNING]
+> **An toàn là trách nhiệm của bạn.** Đây là dự án giáo dục cho cánh tay servo tự chế;
+> luôn cấp nguồn servo bằng nguồn 5 V riêng đủ dòng, giữ GND chung, và không để cánh tay
+> chạy không giám sát gần người/vật dễ vỡ.
 
 ---
 
