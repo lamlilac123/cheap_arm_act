@@ -102,7 +102,7 @@ flowchart TB
 **🔷 Kiến trúc lục giác (hexagonal)**<br>
 *(Ports & Adapters)*
 
-Các module lõi (`config_schema.py`, `protocol.py`, `arm_controller.py`, `policy_runner.py`) **không import** `rclpy`, `serial`, `cv2.imshow` hay `torch`, nhờ đó kiểm thử hoàn toàn offline, kết quả lặp lại được.
+Các module lõi (`config_schema.py`, `protocol.py`, `arm_controller.py`, `policy_runner.py`) **không import** `rclpy`, `serial`, `cv2.imshow` hay `torch`, nhờ đó kiểm thử hoàn toàn offline và cho kết quả **reproducible**.
 
 </td>
 <td width="33%" valign="top">
@@ -190,9 +190,9 @@ Khai báo URL luồng một lần trong `src/vla_arm_nodes/config/robot_config.j
 > [!NOTE]
 > `192.168.3.102` là **IP mẫu của tác giả**. Cần thay bằng IP điện thoại đang dùng
 > (xem trong ứng dụng IP Camera Lite). Không cần sửa `Makefile`, `Dockerfile` hay `docker-compose*.yml`
-> — mọi lệnh `make` đều đọc lại file JSON này.
+> — mọi target trong Makefile đều đọc lại file JSON này.
 
-Tất cả lệnh (`make test-hw`, `make calib`, `make collect`, `make deploy`) tự đọc file này, không cần tham số dòng lệnh.
+Tất cả target trong Makefile (`make test-hw`, `make calib`, `make collect`, `make deploy`) tự đọc file này, không cần tham số dòng lệnh.
 
 **🧪 Khu vực làm việc chuẩn.**
 Đặt cánh tay lên đế bìa carton viền băng dính đen. Nghiêng giá đỡ điện thoại xuống một góc nhỏ để
@@ -262,7 +262,7 @@ Góc hiện tại được hiển thị trên dòng trạng thái của terminal
 | `v` / `S` | **Kiểm tra hợp lệ và lưu** `robot_config.json` (atomic) | Có bước xác nhận |
 | `?` · `q` | In lại bảng phím · Thoát (không lưu) | |
 
-> [!WARNING]
+> **Cảnh báo:**
 > `[` `]` `H` `h` `+` `-` chỉ sửa **bản nháp**; chỉ khi nhấn `v`/`S` mới ghi ra `robot_config.json`.
 > Nếu **nới rộng** `joint_min`/`joint_max` thì phải **nạp lại firmware** (xem *Bảng cấu hình nhanh*).
 
@@ -398,7 +398,7 @@ make calib
 > 1. `Save this take to dataset_raw? [y/N]` — chỉ khi chọn `y`, dữ liệu mới được chuyển từ
 >    `dataset_raw/_staging/` sang `dataset_raw/<category>/take_XXX/`; chọn `n` sẽ **xoá hoàn toàn**.
 > 2. `Type 1/2/3` — ghi vào `take_XXX/mode.txt`: `1 = standard` (thao tác chuẩn), `2 = recover`
->    (xử lý lỗi / gắp lại), `3 = dagger` (làm lại sau khi bị kẹt).
+>    (xử lý lỗi / gắp lại), `3 = dagger` (sửa sai khi bị kẹt — DAgger).
 >
 > `mode.txt` **quyết định cách chia stratified split** trong `make convert-trim`: mỗi nhóm được chia
 > `80/10/10` riêng, nên cần gán đúng nhóm thay vì để tất cả là `standard`.
@@ -427,7 +427,7 @@ Sau khi đã điều chỉnh `max_idle_run` và `chunk_size`, chuyển `dataset_
 
 ```bash
 # Chuyển sang LeRobot v2.1 (Parquet + MP4 + train-only stats) và kiểm chứng,
-# cắt các đoạn đứng yên bên trong episode theo control.max_idle_run (JSON, hiện = 4 frame)
+# cắt bớt frame đứng yên (trim idle) theo control.max_idle_run (JSON, hiện = 4 frame)
 make convert-trim
 ```
 
@@ -445,7 +445,7 @@ Trong một notebook Kaggle (**GPU T4/P100**):
 
 1. Tải `step4_train_act.py` và thư mục `lerobot_dataset/` (tạo bởi `make convert-trim`) lên dưới dạng **Kaggle Dataset**.
 2. Cài các gói bổ sung.
-3. Chạy bước kiểm tra nhanh (sanity check), sau đó chạy huấn luyện đầy đủ.
+3. Chạy sanity check, sau đó chạy huấn luyện đầy đủ.
 
 > `--config` là tuỳ chọn trên Kaggle. Nếu không truyền, script đọc giá trị từ `meta/info.json` của dataset
 > (kích thước ảnh, số khớp, `fps`, `chunk_size`, `n_obs_steps`).
@@ -457,7 +457,7 @@ Trong một notebook Kaggle (**GPU T4/P100**):
 ```
 <br>
 
-**Chạy bước kiểm tra nhanh (sanity check) trước** (3 episode; augmentation, dropout, weight decay và early stopping được tắt; mục tiêu `ValMAE < 1.5`)
+**Chạy sanity check trước** (3 episode; augmentation, dropout, weight decay và early stopping được tắt; mục tiêu `ValMAE < 1.5`)
 <details>
 <summary><b>👉 Lệnh overfit-n (click to expand)</b></summary>
     
@@ -545,7 +545,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--freeze-backbone-epochs` | `0` (luôn `0` khi overfit) | `3` | Đóng băng toàn bộ backbone trong N epoch đầu |
 | `--train-stride` | `1` | `1` | Bước lấy mẫu frame cho cửa sổ huấn luyện |
 | `--overfit-n` | `0` (huấn luyện đầy đủ) | – | Bước kiểm tra overfit trên N episode cố định (`make overfit` = `3`) |
-| `--seed` | `42` | `42` | Seed ngẫu nhiên để tái lập kết quả |
+| `--seed` | `42` | `42` | Seed ngẫu nhiên để đảm bảo tính lặp lại |
 
 **② Chống overfit và tăng cường dữ liệu**
 
@@ -558,9 +558,9 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--state-noise-std` | `0.02` (ép `0` khi overfit) | `0.03` | Độ lệch chuẩn nhiễu Gaussian thêm vào `observation.state` đã chuẩn hoá |
 | `--jitter-frac` | `0.02` | `0.01` | Mức biến đổi màu/độ sáng khi tăng cường dữ liệu |
 | `--cutout-prob` | `0.25` | `0.20` | Xác suất micro-cutout trên GPU |
-| `--kl-weight` | `1.0` / `10.0` | `1.0` | Trọng số phân kỳ KL mục tiêu của CVAE |
+| `--kl-weight` | `1.0` / `10.0` | `1.0` | Trọng số KL divergence mục tiêu của CVAE |
 | `--kl-warmup-epochs` | `10` / `5` | `12` | Số epoch warmup tuyến tính cho trọng số KL |
-| `--kl-free-bits` | `0.0` | `0.02` | Phân kỳ KL tối thiểu cho mỗi chiều latent (free bits) |
+| `--kl-free-bits` | `0.0` | `0.02` | KL divergence tối thiểu cho mỗi không gian ẩn (latent) — free bits |
 | `--horizon-decay` | `0.0` | `0.05` | Suy giảm hàm mũ cho trọng số L1 theo từng bước trong action chunk |
 | `--vel-weight` | `0.25` | `0.05` | Trọng số hàm mất mát L1 làm mượt vận tốc |
 | `--freeze-backbone-stages` | `0` (luôn `0` khi overfit) | – | Đóng băng N stage đầu của MobileNetV3 |
@@ -709,14 +709,14 @@ Cột **HW** = có cần ESP32 và camera thật hay không.
 </details>
 
 > [!TIP]
-> Cổng serial khác? Dùng `SERIAL_PORT=/dev/ttyACM0 make test-hw` — giữ **cùng giá trị** cho mọi lệnh trong một phiên.
+> Cổng serial khác? Dùng `SERIAL_PORT=/dev/ttyACM0 make test-hw` — giữ **cùng giá trị** cho mọi target trong một phiên.
 
 ---
 
 ## 🛠️ Bảng cấu hình nhanh
 
 Hầu như mọi tham số nằm trong **một file**: `src/vla_arm_nodes/config/robot_config.json`. Chỉnh file này,
-sau đó chạy lại lệnh `make` tương ứng. Không cần tham số dòng lệnh, không cần khởi động lại container.
+sau đó chạy lại target tương ứng trong Makefile. Không cần tham số dòng lệnh, không cần khởi động lại container.
 
 | Muốn thay đổi | Sửa trong `robot_config.json` | Sau đó chạy |
 | :-- | :-- | :-- |
@@ -729,7 +729,7 @@ sau đó chạy lại lệnh `make` tương ứng. Không cần tham số dòng 
 
 **Cổng serial:** overlay phần cứng chỉ gắn đúng một thiết bị và xuất biến `VLA_ARM_SERIAL_PORT`, biến này
 được ưu tiên hơn `serial.port` trong JSON. Chọn thiết bị bằng `SERIAL_PORT`, ví dụ
-`SERIAL_PORT=/dev/ttyACM0 make test-hw` (dùng cùng giá trị cho mọi lệnh trong phiên).
+`SERIAL_PORT=/dev/ttyACM0 make test-hw` (dùng cùng giá trị cho mọi target trong phiên).
 
 **Khi thay đổi `chunk_size`:** horizon đã được cố định trong model, nên sau khi sửa cần convert lại dataset và huấn luyện lại:
 
@@ -743,7 +743,7 @@ vẫn huấn luyện đúng horizon.
 
 > [!NOTE]
 > Giá trị mặc định trong `config_schema.py` (ví dụ `chunk_size = 15`) chỉ là fallback chung; **nguồn chuẩn luôn là
-> `robot_config.json`** — mọi lệnh `make` đọc file này trước.
+> `robot_config.json`** — mọi target trong Makefile đọc file này trước.
 
 <details>
 <summary><b>🔧 Tuỳ chỉnh <code>firmware/main.cpp</code></b> (mở khi phần cứng khác mặc định)</summary>
@@ -756,7 +756,7 @@ vẫn huấn luyện đúng horizon.
 3. **Servo nhận dải xung khác** (ví dụ `1000–2000 us` thay vì `500–2500 us`) → sửa `PWM_MIN_US` / `PWM_MAX_US`
    **và** `arm.pwm_min_us` / `arm.pwm_max_us` (xem cảnh báo dưới).
 
-> [!IMPORTANT]
+> **Quan trọng:**
 > **Firmware áp giới hạn cứng tại `HOME_ANGLES` / `JOINT_MIN` / `JOINT_MAX` (compile-time), không đọc JSON.**
 > Hiện tại ba mảng này **giống hệt** `robot_config.json` (`{70,40,120,5}` / `{0,40,115,5}` / `{140,100,165,20}`)
 > và **test tier 3 kiểm tra hai bên bằng nhau** (`test_protocol_and_config_constants_match_firmware_main_cpp`).
@@ -769,7 +769,7 @@ vẫn huấn luyện đúng horizon.
 
 **Đổi dải xung PWM (servo khác chuẩn SG90).**
 
-> [!CAUTION]
+> **Thận trọng:**
 > **Chỉ đổi dải xung PWM khi servo không nhận `500–2500 us`** (ví dụ SG90 clone chỉ nhận `1000–2000 us`).
 >
 > Firmware ánh xạ **tuyến tính** góc lệnh `0–180°` sang xung `[PWM_MIN_US, PWM_MAX_US]`. Nếu servo thực tế chỉ nhận
@@ -786,7 +786,7 @@ vẫn huấn luyện đúng horizon.
 > Nếu servo thực tế **rộng hơn** dải đã chọn, tay sẽ không đi hết tầm vật lý → chạy lại `make calib`
 > để đặt lại `joint_min` / `joint_max`.
 
-> [!NOTE]
+> **Lưu ý:**
 > `arm.pwm_min_us`, `arm.pwm_max_us`, `arm.pwm_freq_hz` và `serial.mcu_watchdog_timeout_ms` được kiểm tra hợp lệ trên host
 > nhưng **không được gửi xuống ESP32**: firmware có hằng số compile-time riêng.
 > Do đó dải xung cần sửa **ở cả hai nơi**: **firmware quyết định xung thực tế**, JSON dùng để host kiểm tra hợp lệ
@@ -830,7 +830,7 @@ Dán một lớp đàn hồi (xốp, mút hoặc cao su) lên mặt hàm kẹp c
 lớp đệm nén lại. Điều này:
 
 * giữ góc lệnh gần với góc thực,
-* giảm dòng kẹt (stall current),
+* giảm nguy cơ quá tải / stall current,
 * tránh sai lệch lớn giữa `action` và `state` ngay tại thời điểm kẹp.
 
 Cách này làm giảm chứ không loại bỏ hoàn toàn sai lệch, nên **cần giữ độ dày lớp đệm nhất quán giữa
@@ -919,7 +919,7 @@ cheap_arm_act/
 │
 ├── firmware/                    # Firmware ESP32 thuần ESP-IDF / FreeRTOS
 │   ├── platformio.ini           #   board esp32dev, framework espidf
-│   ├── sdkconfig.esp32dev       #   cấu hình ESP-IDF được lưu để tái lập build
+│   ├── sdkconfig.esp32dev       #   cấu hình ESP-IDF được lưu để build reproducible
 │   ├── main.cpp                 #   LEDC PWM + parser CRC-8 + watchdog
 │   └── CMakeLists.txt, src/
 │
@@ -995,6 +995,6 @@ người dùng.
 
 <div align="center">
 
-**Xây dựng để đưa robot VLA đến mức chi phí thấp và reproducible. ⭐ Star repo nếu hữu ích!**
+**Dự án mã nguồn mở giúp tiếp cận robot VLA với chi phí thấp và dễ dàng làm lại. ⭐ Star repo nếu hữu ích!**
 
 </div>
