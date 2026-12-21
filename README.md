@@ -64,13 +64,15 @@ flowchart LR
     MCU -- "6-byte CRC-8<br/>Serial @ 115200 baud" --> ESP["🔧 ESP32 Core 1<br/>LEDC PWM → 4x SG90"]
 ```
 
-### (B) Leakage-Free Training & Export · `make convert` → `step4_train_act.py`
+### (B) Leakage-Free Training & Export · make recommend → make convert-trim → step4_train_act.py
 
 ```mermaid
 flowchart LR
-    RAW[("dataset_raw/")] --> LR["LeRobot v2.1<br/>Parquet + MP4<br/>train-only stats"]
-    LR --> ACT["ACTPolicy<br/>MobileNetV3-Small + CVAE + Transformer<br/>AMP + EMA"]
-    ACT --> ONNX["📦 cheap_arm_act.onnx<br/>single file, embedded stats"]
+    A[(dataset_raw/)] --> B["make recommend<br/>(gợi ý chunk_size,<br/>max_idle_run, exec_chunk_steps)"]
+    B --> C["Sửa<br/>robot_config.json"]
+    C --> D["make convert-trim<br/>(LeRobot v2.1 Parquet + MP4<br/>train-only stats, trim idle)"]
+    D --> E["ACTPolicy (step4_train_act.py)<br/>Local / Kaggle<br/>MobileNetV3-Small + CVAE +<br/>Transformer · AMP + EMA"]
+    E --> F["📦 cheap_arm_act.onnx<br/>single file,<br/>embedded stats"]
 ```
 
 ### (C) Real-Time Autonomous Edge Deployment · `make deploy`
