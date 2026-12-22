@@ -6,6 +6,17 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 ---
 
+## [Unreleased]
+
+### Thay đổi
+
+- **EMA decay mặc định cho train full: `0.999` → `0.995`** (áp dụng cho cả lệnh Kaggle trong README và
+  `make train`). ONNX xuất ra chính trọng số EMA, nên cửa sổ EMA nên xấp xỉ **một epoch**: `0.995` (~200 bước)
+  phù hợp dataset nhỏ — phần lớn người dùng; `0.999` (~1000 bước) làm trọng số EMA bị trễ và model xuất ra kém hơn.
+  Nếu dataset lớn (`steps/ep ≥ 300`, xem dòng log đầu tiên) thì nâng lại `0.999`.
+
+---
+
 ## [1.0.0] — 2026-12-21
 
 **Bản phát hành công khai đầu tiên** — hệ thống VLA/ACT 4-DOF hoàn chỉnh, tái lập được,

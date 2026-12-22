@@ -179,7 +179,7 @@ train: ## Run full AMP + EMA ACT training and self-contained ONNX export
 		--vel-weight 0.08 \
 		--near-k "$$near_k" \
 		--best-metric val_mae_near \
-		--ema-decay 0.999 \
+		--ema-decay 0.995 \
 		--eval-source both \
 		--patience 15 \
 		--min-epochs 25 \

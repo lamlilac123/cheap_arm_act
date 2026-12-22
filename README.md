@@ -547,7 +547,7 @@ NEAR_K=11                                                 # đặt bằng giá t
   --vel-weight 0.08 \
   --near-k "$NEAR_K" \
   --best-metric val_mae_near \
-  --ema-decay 0.999 \
+  --ema-decay 0.995 \
   --eval-source both \
   --min-epochs 25 \
   --patience 15 \
@@ -563,8 +563,11 @@ NEAR_K=11                                                 # đặt bằng giá t
 > - `--near-k` **phải bằng** `exec_chunk_steps` (số bước thực thi mỗi chunk) và chỉ chọn model bằng
 >   `--best-metric val_mae_near`: chỉ `near_k` bước đầu của chunk là được robot chạy thật, các bước sau
 >   (tới `chunk_size=100`) hầu như không ảnh hưởng hành vi.
-> - `--ema-decay 0.999` (~1000 bước ≈ 2–3 epoch): ONNX xuất ra **luôn là trọng số EMA**, nên EMA quá ngắn
->   (`0.995` ~ 200 bước) cho model cuối nhiễu hơn. Nếu `steps/ep < 150` thì hạ về `0.995`.
+> - `--ema-decay 0.995` (~200 bước ≈ 1 epoch khi `steps/ep ≈ 200`): ONNX xuất ra **luôn là trọng số EMA**,
+>   nên cửa sổ EMA nên xấp xỉ **một epoch** — `decay ≈ 1 − 1/steps_per_epoch`, kẹp trong `[0.995, 0.999]`.
+>   `0.999` (~1000 bước) chỉ hợp khi dataset lớn (`steps/ep ≥ 300`); với dataset nhỏ hơn, EMA 1000 bước
+>   **trễ** so với trọng số raw và model xuất ra kém hơn hẳn. Xem `steps/ep` ở dòng log đầu tiên để chọn.
+>   (Nếu dataset của bạn **rất** nhỏ — `steps/ep < 150` — thì `0.995` vẫn là mức sàn an toàn; đừng hạ thấp hơn.)
 > - `--min-epochs 25` + `--patience 15`: early stopping sớm nhất ở epoch 40/55, tức lịch cosine đã gần đáy →
 >   tránh việc dừng ở LR còn cao làm trọng số EMA xuất ra bị kém.
 > - `--max-minutes 480`: chặn trần session Kaggle; script dừng **êm**, vẫn lưu `last.pt` và vẫn xuất ONNX
@@ -633,7 +636,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | :--- | :--- | :--- | :--- |
 | `--near-k` | `5` | `11` | Số bước đầu của chunk dùng để tính `val_mae_near` |
 | `--best-metric` | `val_mae` | `val_mae_near` | Chỉ số chọn `best.pt` (`val_mae`, `val_mae_step0`, `val_mae_near`, `val_rmse`) |
-| `--ema-decay` | `0.995` | `0.999` | Hệ số suy giảm của trọng số trung bình trượt (EMA) — ONNX xuất ra chính trọng số EMA |
+| `--ema-decay` | `0.995` | `0.995` | Hệ số suy giảm của trọng số trung bình trượt (EMA) — ONNX xuất ra chính trọng số EMA; chọn sao cho cửa sổ EMA ≈ 1 epoch (`0.999` nếu `steps/ep ≥ 300`) |
 | `--eval-source` | `both` | `both` | Bộ trọng số dùng để đánh giá: `both`, `ema` hoặc `raw` |
 | `--patience` | `15` (`0` khi overfit) | `15` | patience cho early stopping — số epoch chờ trước khi dừng sớm; `0` là tắt |
 | `--min-epochs` | `10` | `25` | Số epoch tối thiểu trước khi early stopping có thể kích hoạt |
