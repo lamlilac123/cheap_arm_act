@@ -43,6 +43,28 @@ _NON_HEADER_BYTE = st.integers(min_value=0, max_value=255).filter(
 _NON_HEADER_BYTES = st.lists(_NON_HEADER_BYTE, min_size=0, max_size=32).map(bytes)
 
 
+@st.composite
+def _noise_then_bad_crc_frame(draw: st.DrawFn) -> tuple[bytes, bytes]:
+    """Draw leading noise plus a CRC-corrupted frame with NO accidental interior 0xAA.
+
+    A corrupted CRC byte that happens to equal ``PACKET_HEADER`` (0xAA) is itself a
+    valid resync anchor, so ``decode_packet`` may legitimately lock onto a different
+    CRC-valid frame formed from the following bytes before reaching the intended
+    packet. Excluding that value keeps the resync scenario unambiguous (the frame is
+    guaranteed to have exactly one header byte, at its start).
+    """
+    prefix_noise = draw(_NON_HEADER_BYTES)
+    payload = draw(st.lists(_NON_HEADER_BYTE, min_size=NUM_JOINTS, max_size=NUM_JOINTS))
+    body = bytes([PACKET_HEADER, *payload])
+    honest_crc = crc8(body)
+    crc_xor = draw(
+        st.integers(min_value=1, max_value=255).filter(
+            lambda x: (honest_crc ^ x) != PACKET_HEADER
+        )
+    )
+    return prefix_noise, body + bytes([honest_crc ^ crc_xor])
+
+
 @settings(max_examples=200, deadline=None)
 @given(
     targets=st.lists(
@@ -200,23 +222,17 @@ def test_property_protocol_rejects_every_single_bit_flip(
 
 @settings(max_examples=200, deadline=None)
 @given(
-    prefix_noise=_NON_HEADER_BYTES,
-    bad_payload=st.lists(_NON_HEADER_BYTE, min_size=NUM_JOINTS, max_size=NUM_JOINTS),
-    crc_xor=st.integers(min_value=1, max_value=255),
+    noise_and_bad_frame=_noise_then_bad_crc_frame(),
     valid_angles=_VALID_ANGLE_LIST,
     trailing=st.binary(min_size=0, max_size=16),
 )
 def test_property_protocol_resyncs_past_noise_and_corrupted_header(
-    prefix_noise: bytes,
-    bad_payload: list[int],
-    crc_xor: int,
+    noise_and_bad_frame: tuple[bytes, bytes],
     valid_angles: list[int],
     trailing: bytes,
 ) -> None:
     """Sliding 0xAA resync discards leading noise and bad-CRC frames to decode valid packet."""
-    bad_body = bytes([PACKET_HEADER, *bad_payload])
-    bad_crc = crc8(bad_body) ^ crc_xor
-    bad_frame = bad_body + bytes([bad_crc])
+    prefix_noise, bad_frame = noise_and_bad_frame
     good_frame = encode_packet(valid_angles, num_joints=NUM_JOINTS)
 
     buf = bytearray(prefix_noise + bad_frame + good_frame + trailing)
