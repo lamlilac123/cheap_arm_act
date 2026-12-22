@@ -43,6 +43,28 @@ _NON_HEADER_BYTE = st.integers(min_value=0, max_value=255).filter(
 _NON_HEADER_BYTES = st.lists(_NON_HEADER_BYTE, min_size=0, max_size=32).map(bytes)
 
 
+@st.composite
+def _noise_then_bad_crc_frame(draw: st.DrawFn) -> tuple[bytes, bytes]:
+    """Draw leading noise plus a CRC-corrupted frame with NO accidental interior 0xAA.
+
+    A corrupted CRC byte that happens to equal ``PACKET_HEADER`` (0xAA) is itself a
+    valid resync anchor, so ``decode_packet`` may legitimately lock onto a different
+    CRC-valid frame formed from the following bytes before reaching the intended
+    packet. Excluding that value keeps the resync scenario unambiguous (the frame is
+    guaranteed to have exactly one header byte, at its start).
+    """
+    prefix_noise = draw(_NON_HEADER_BYTES)
+    payload = draw(st.lists(_NON_HEADER_BYTE, min_size=NUM_JOINTS, max_size=NUM_JOINTS))
+    body = bytes([PACKET_HEADER, *payload])
+    honest_crc = crc8(body)
+    crc_xor = draw(
+        st.integers(min_value=1, max_value=255).filter(
+            lambda x: (honest_crc ^ x) != PACKET_HEADER
+        )
+    )
+    return prefix_noise, body + bytes([honest_crc ^ crc_xor])
+
+
 @settings(max_examples=200, deadline=None)
 @given(
     targets=st.lists(
@@ -200,23 +222,17 @@ def test_property_protocol_rejects_every_single_bit_flip(
 
 @settings(max_examples=200, deadline=None)
 @given(
-    prefix_noise=_NON_HEADER_BYTES,
-    bad_payload=st.lists(_NON_HEADER_BYTE, min_size=NUM_JOINTS, max_size=NUM_JOINTS),
-    crc_xor=st.integers(min_value=1, max_value=255),
+    noise_and_bad_frame=_noise_then_bad_crc_frame(),
     valid_angles=_VALID_ANGLE_LIST,
     trailing=st.binary(min_size=0, max_size=16),
 )
 def test_property_protocol_resyncs_past_noise_and_corrupted_header(
-    prefix_noise: bytes,
-    bad_payload: list[int],
-    crc_xor: int,
+    noise_and_bad_frame: tuple[bytes, bytes],
     valid_angles: list[int],
     trailing: bytes,
 ) -> None:
     """Sliding 0xAA resync discards leading noise and bad-CRC frames to decode valid packet."""
-    bad_body = bytes([PACKET_HEADER, *bad_payload])
-    bad_crc = crc8(bad_body) ^ crc_xor
-    bad_frame = bad_body + bytes([bad_crc])
+    prefix_noise, bad_frame = noise_and_bad_frame
     good_frame = encode_packet(valid_angles, num_joints=NUM_JOINTS)
 
     buf = bytearray(prefix_noise + bad_frame + good_frame + trailing)
@@ -224,6 +240,34 @@ def test_property_protocol_resyncs_past_noise_and_corrupted_header(
     assert decoded == valid_angles
     assert consumed == len(prefix_noise) + PACKET_SIZE + PACKET_SIZE
     assert bytes(buf) == trailing
+
+
+def test_protocol_sliding_resync_accepts_first_crc_valid_window() -> None:
+    """Pin the documented wire-format limit: a corrupted frame is not always skippable.
+
+    If the corrupted CRC byte happens to equal ``PACKET_HEADER`` (0xAA) and the shifted
+    window it opens is CRC-valid with in-range angle bytes, that window is
+    indistinguishable from a genuine frame, so ``decode_packet`` (correctly) returns it
+    before reaching the following valid packet. CRC-8 alone cannot disambiguate this
+    (~1/256 false-accept); rejecting it would require a length field, a double header or
+    a sequence number in the wire format. Bytes below are the exact CI-falsifying case.
+    """
+    corrupt_payload = [26, 1, 119, 69]
+    corrupt_body = bytes([PACKET_HEADER, *corrupt_payload])
+    corrupt_crc = crc8(corrupt_body) ^ 1  # -> 0xAA, i.e. a second header byte
+    assert corrupt_crc == PACKET_HEADER
+
+    good_frame = encode_packet([114, 178, 100, 162], num_joints=NUM_JOINTS)
+    shifted_window = bytes([corrupt_crc, *good_frame[:4]])
+    assert crc8(shifted_window) == good_frame[4]
+
+    buf = bytearray(corrupt_body + bytes([corrupt_crc]) + good_frame)
+    decoded, consumed = decode_packet(buf, num_joints=NUM_JOINTS)
+    assert decoded == [PACKET_HEADER, 114, 178, 100]
+    # 5 discarded bytes (corrupt header + payload) + 6 bytes of the shifted window.
+    assert consumed == (PACKET_SIZE - 1) + PACKET_SIZE
+    # The genuine packet's trailing CRC byte is left in the stream as noise.
+    assert bytes(buf) == good_frame[-1:]
 
 
 @settings(max_examples=150, deadline=None)

@@ -496,6 +496,7 @@ Train trên 3 epidsode gần giống nhau đến khi overfit và deploy thử đ
 SCRIPT_PATH="/kaggle/input/step4_train_act.py"            # đường dẫn tới script huấn luyện
 DATASET_DIR="/kaggle/input/datasets/lerobot_dataset"      # đường dẫn tới lerobot_dataset
 OVERFIT_N=3                                               # số episode dùng cho overfit (vd: 3)
+NEAR_K=11                                                 # = exec_chunk_steps được khuyến nghị
 
 !python3 "$SCRIPT_PATH" \
   --dataset-dir "$DATASET_DIR" \
@@ -503,6 +504,7 @@ OVERFIT_N=3                                               # số episode dùng c
   --visuals-dir /kaggle/working/runs/visuals_overfit \
   --onnx-out /kaggle/working/cheap_arm_act_overfit.onnx \
   --overfit-n "$OVERFIT_N" \
+  --near-k "$NEAR_K" \
   --epochs 120 \
   --cache-in-ram
 ```
@@ -527,27 +529,54 @@ NEAR_K=11                                                 # đặt bằng giá t
   --cache-in-ram \
   --epochs 55 \
   --batch-size 64 \
+  --lr 2e-4 \
+  --backbone-lr-scale 0.1 \
+  --warmup-frac 0.05 \
   --freeze-backbone-epochs 3 \
   --dropout 0.20 \
   --token-dropout 0.08 \
   --drop-path 0.08 \
   --weight-decay 0.03 \
-  --state-noise-std 0.03 \
-  --jitter-frac 0.01 \
+  --state-noise-std 0.02 \
+  --jitter-frac 0.02 \
   --cutout-prob 0.20 \
-  --kl-weight 1.0 \
-  --kl-warmup-epochs 12 \
+  --kl-weight 3.0 \
+  --kl-warmup-epochs 10 \
   --kl-free-bits 0.02 \
   --horizon-decay 0.05 \
-  --vel-weight 0.05 \
+  --vel-weight 0.08 \
   --near-k "$NEAR_K" \
   --best-metric val_mae_near \
-  --min-epochs 18 \
+  --ema-decay 0.999 \
+  --eval-source both \
+  --min-epochs 25 \
+  --patience 15 \
+  --max-minutes 480 \
+  --val-every 1 \
   --log-every 1 \
   --viz-every 5 \
-  --save-every 5
+  --save-every 5 \
+  --seed 42
 ```
-  
+
+> **Vì sao dùng đúng bộ này**
+> - `--near-k` **phải bằng** `exec_chunk_steps` (số bước thực thi mỗi chunk) và chỉ chọn model bằng
+>   `--best-metric val_mae_near`: chỉ `near_k` bước đầu của chunk là được robot chạy thật, các bước sau
+>   (tới `chunk_size=100`) hầu như không ảnh hưởng hành vi.
+> - `--ema-decay 0.999` (~1000 bước ≈ 2–3 epoch): ONNX xuất ra **luôn là trọng số EMA**, nên EMA quá ngắn
+>   (`0.995` ~ 200 bước) cho model cuối nhiễu hơn. Nếu `steps/ep < 150` thì hạ về `0.995`.
+> - `--min-epochs 25` + `--patience 15`: early stopping sớm nhất ở epoch 40/55, tức lịch cosine đã gần đáy →
+>   tránh việc dừng ở LR còn cao làm trọng số EMA xuất ra bị kém.
+> - `--max-minutes 480`: chặn trần session Kaggle; script dừng **êm**, vẫn lưu `last.pt` và vẫn xuất ONNX
+>   (khác với bị Kaggle kill giữa chừng).
+> - `--kl-weight 3.0` (thay `1.0`): ACT gốc dùng KL mạnh hơn nhiều; 1.0 dễ khiến latent CVAE bị bỏ qua.
+>   Theo dõi `kl_raw` trong log: nếu luôn ≈ `--kl-free-bits` thì tăng lên 5; nếu `val_mae` tăng mà `val_l1` giảm thì hạ lại.
+> - `--state-noise-std 0.02`: sau khi chuẩn hoá state/action **dùng chung** một bộ `mean/std`, nhiễu state nên
+>   để mức mặc định (~0.6° ở std≈30°) thay vì 0.03 để không làm lệch cảm biến góc khớp vốn rất giàu thông tin.
+> - `--vel-weight 0.08` + `--horizon-decay 0.05`: làm mượt chunk đầu (11 bước) mà không hy sinh độ chính xác.
+> - **Chọn `--epochs` theo số frame train**: ~30–40k frame → `55`; 10–20k → `80`; <10k → `120` (kèm
+>   `--min-epochs` ≈ 45% và giữ nguyên mức regularization, không tăng thêm).
+
 </details>
 <br>
 
@@ -586,14 +615,14 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--token-dropout` | `0.0` / `0.10` | `0.08` | Dropout token thị giác theo không gian khi huấn luyện |
 | `--drop-path` | `0.0` / `0.10` | `0.08` | Xác suất stochastic depth (drop-path) |
 | `--weight-decay` | `0.0` / `0.05` | `0.03` | AdamW weight decay (bỏ qua bias/norm/embed/pos) |
-| `--state-noise-std` | `0.02` (`0` khi overfit) | `0.03` | Độ lệch chuẩn Gaussian noise thêm vào `observation.state` đã chuẩn hoá |
-| `--jitter-frac` | `0.02` | `0.01` | Mức biến đổi màu/độ sáng khi data augmentation |
+| `--state-noise-std` | `0.02` (`0` khi overfit) | `0.02` | Độ lệch chuẩn Gaussian noise thêm vào `observation.state` đã chuẩn hoá |
+| `--jitter-frac` | `0.02` | `0.02` | Mức biến đổi màu/độ sáng khi data augmentation |
 | `--cutout-prob` | `0.25` | `0.20` | Xác suất micro-cutout trên GPU |
-| `--kl-weight` | `1.0` / `10.0` | `1.0` | Trọng số KL divergence mục tiêu của CVAE |
-| `--kl-warmup-epochs` | `10` / `5` | `12` | Số epoch warmup tuyến tính cho trọng số KL |
+| `--kl-weight` | `1.0` / `10.0` | `3.0` | Trọng số KL divergence mục tiêu của CVAE |
+| `--kl-warmup-epochs` | `10` / `5` | `10` | Số epoch warmup tuyến tính cho trọng số KL |
 | `--kl-free-bits` | `0.0` | `0.02` | KL divergence tối thiểu cho mỗi không gian ẩn (latent) — free bits |
 | `--horizon-decay` | `0.0` | `0.05` | Exponential decay cho trọng số L1 theo từng bước trong action chunk |
-| `--vel-weight` | `0.25` | `0.05` | Trọng số L1 loss cho velocity smoothing |
+| `--vel-weight` | `0.25` | `0.08` | Trọng số L1 loss cho velocity smoothing |
 | `--freeze-backbone-stages` | `0` (luôn `0` khi overfit) | – | Đóng băng N stage đầu của MobileNetV3 |
 | `--cpu-aug` | tắt | – | Chạy data augmentation trên CPU thay vì GPU |
 | `--no-bn-recalib` | tắt | – | Bỏ qua bước recalibrate BatchNorm sau huấn luyện |
@@ -604,11 +633,11 @@ NEAR_K=11                                                 # đặt bằng giá t
 | :--- | :--- | :--- | :--- |
 | `--near-k` | `5` | `11` | Số bước đầu của chunk dùng để tính `val_mae_near` |
 | `--best-metric` | `val_mae` | `val_mae_near` | Chỉ số chọn `best.pt` (`val_mae`, `val_mae_step0`, `val_mae_near`, `val_rmse`) |
-| `--ema-decay` | `0.995` | `0.995` | Hệ số suy giảm của trọng số trung bình trượt (EMA) |
+| `--ema-decay` | `0.995` | `0.999` | Hệ số suy giảm của trọng số trung bình trượt (EMA) — ONNX xuất ra chính trọng số EMA |
 | `--eval-source` | `both` | `both` | Bộ trọng số dùng để đánh giá: `both`, `ema` hoặc `raw` |
 | `--patience` | `15` (`0` khi overfit) | `15` | patience cho early stopping — số epoch chờ trước khi dừng sớm; `0` là tắt |
-| `--min-epochs` | `10` | `18` | Số epoch tối thiểu trước khi early stopping có thể kích hoạt |
-| `--max-minutes` | `0.0` (không giới hạn) | – | Giới hạn thời gian chạy (phút); `0` là tắt |
+| `--min-epochs` | `10` | `25` | Số epoch tối thiểu trước khi early stopping có thể kích hoạt |
+| `--max-minutes` | `0.0` (không giới hạn) | `480` | Giới hạn thời gian chạy (phút) để dừng êm trước trần session Kaggle; `0` là tắt |
 | `--val-every` | `1` | `1` | Chạy validation mỗi N epoch |
 | `--log-every` | `5` | `1` | In dòng log huấn luyện mỗi N epoch |
 | `--viz-every` | `10` | `5` | Lưu biểu đồ quỹ đạo/đường cong mỗi N epoch |

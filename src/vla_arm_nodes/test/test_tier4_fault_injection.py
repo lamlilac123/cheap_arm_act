@@ -323,28 +323,40 @@ def test_step3_convert_idempotency_anti_leakage_and_verify(tmp_path: Path) -> No
     assert val_eps.isdisjoint(test_eps)
     assert stats["computed_on"] == "train_only"
 
+    # Shared State-Action Normalization contract: one mean/std pair pooled over BOTH
+    # observation.state and action of TRAIN episodes only (same physical joint angles).
     train_states: list[np.ndarray] = []
-    all_states: list[np.ndarray] = []
+    train_actions: list[np.ndarray] = []
+    all_pooled: list[np.ndarray] = []
     for ep_idx in range(info_second["total_episodes"]):
         pq_path = out_dir / "data" / "chunk-000" / f"episode_{ep_idx:06d}.parquet"
-        arr = np.asarray(
-            pq.read_table(pq_path, columns=["observation.state"])[
-                "observation.state"
-            ].to_pylist(),
-            dtype=np.float64,
-        )
-        all_states.append(arr)
+        table = pq.read_table(pq_path, columns=["observation.state", "action"])
+        state_arr = np.asarray(table["observation.state"].to_pylist(), dtype=np.float64)
+        action_arr = np.asarray(table["action"].to_pylist(), dtype=np.float64)
+        all_pooled.append(np.concatenate([state_arr, action_arr], axis=0))
         if ep_idx in train_eps:
-            train_states.append(arr)
+            train_states.append(state_arr)
+            train_actions.append(action_arr)
 
-    expected_train_mean = np.mean(np.concatenate(train_states, axis=0), axis=0)
-    expected_train_std = np.maximum(
-        np.std(np.concatenate(train_states, axis=0), axis=0), 1e-6
+    pooled_train = np.concatenate(
+        [np.concatenate(train_states, axis=0), np.concatenate(train_actions, axis=0)],
+        axis=0,
     )
-    all_mean = np.mean(np.concatenate(all_states, axis=0), axis=0)
+    expected_train_mean = np.mean(pooled_train, axis=0)
+    expected_train_std = np.maximum(np.std(pooled_train, axis=0), 1e-6)
+    all_mean = np.mean(np.concatenate(all_pooled, axis=0), axis=0)
 
+    assert stats["stats_mode"] == "shared_state_action"
     assert np.allclose(stats["state_mean"], expected_train_mean, atol=1e-5)
     assert np.allclose(stats["state_std"], expected_train_std, atol=1e-5)
+    # state/action must share the exact same parameters (z(state) == z(action) at rest).
+    assert stats["state_mean"] == stats["action_mean"]
+    assert stats["state_std"] == stats["action_std"]
+    assert stats["observation.state"]["mean"] == stats["action"]["mean"]
+    assert stats["observation.state"]["std"] == stats["action"]["std"]
+    assert stats["observation.state"]["min"] == stats["action"]["min"]
+    assert stats["observation.state"]["max"] == stats["action"]["max"]
+    # Train-only: pooling over ALL episodes must differ measurably (no val/test leakage).
     assert not np.allclose(expected_train_mean[0], all_mean[0], atol=1e-2)
 
     large_splits = step3_convert_lerobot.compute_stratified_episode_splits(

@@ -169,20 +169,21 @@ train: ## Run full AMP + EMA ACT training and self-contained ONNX export
 		--token-dropout 0.08 \
 		--drop-path 0.08 \
 		--weight-decay 0.03 \
-		--state-noise-std 0.03 \
-		--jitter-frac 0.01 \
+		--state-noise-std 0.02 \
+		--jitter-frac 0.02 \
 		--cutout-prob 0.20 \
-		--kl-weight 1.0 \
-		--kl-warmup-epochs 12 \
+		--kl-weight 3.0 \
+		--kl-warmup-epochs 10 \
 		--kl-free-bits 0.02 \
 		--horizon-decay 0.05 \
-		--vel-weight 0.05 \
+		--vel-weight 0.08 \
 		--near-k "$$near_k" \
 		--best-metric val_mae_near \
-		--ema-decay 0.995 \
+		--ema-decay 0.999 \
 		--eval-source both \
 		--patience 15 \
-		--min-epochs 18 \
+		--min-epochs 25 \
+		--max-minutes 480 \
 		--val-every 1 \
 		--log-every 1 \
 		--viz-every 5 \
