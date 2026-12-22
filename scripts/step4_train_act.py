@@ -120,7 +120,7 @@ MAX_CONSECUTIVE_NONFINITE: int = 20
 # (where shutil.get_terminal_size falls back to 80), an 80-col SSH shell and the
 # wide Kaggle notebook console alike. Widening it would wrap in `make train`.
 PANEL_W: int = 79
-# ep, time, trL1, KL/clamped, val°, near<k>, best  -> sum 57 + 3*7 + 1 = 79
+# ep, time, trL1, KL clamped/raw, val°, near<k>, best -> sum 57 + 3*7 + 1 = 79
 EP_COLS: tuple[int, ...] = (7, 6, 7, 11, 7, 7, 12)
 # total = sum(cols) + 3*n + 1 (two border chars + n-1 separators + n*2 padding)
 assert sum(EP_COLS) + 3 * len(EP_COLS) + 1 == PANEL_W, "EP_COLS/PANEL_W out of sync"
@@ -216,7 +216,7 @@ def _ep_header(near_k: int) -> str:
             ("ep", "l"),
             ("time", "r"),
             ("trL1", "r"),
-            ("KL/clamped", "r"),
+            ("KL c/r", "r"),
             ("val°", "r"),
             (f"near{near_k}", "r"),
             ("best@ep src", "l"),
@@ -3525,12 +3525,11 @@ def main(argv: list[str] | None = None) -> int:
         shared_video_store=train_dataset.video_store if is_overfit else None,
     )
 
+    # Số liệu train/val nằm trong panel [ACT TRAIN] bên dưới; ở đây chỉ in phần
+    # panel không chứa được: mode và tên khớp, tránh log bị lặp hai lần.
     print(
         f"[DATA] {'overfit' if is_overfit else 'full'} · "
-        f"train {len(train_episodes)} ep/{_human_int(len(train_dataset))} fr · "
-        f"val {len(val_episodes)} ep/{_human_int(len(val_dataset))} fr · "
-        f"{img_width}x{img_height} · obs {n_obs_steps} · chunk {chunk_size} · "
-        f"{num_joints}j ({','.join(joint_names)})"
+        f"joints: {','.join(joint_names)}"
     )
 
     aug_grid_path = output_dir / "aug_sanity_grid.png"
@@ -4021,7 +4020,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 (
                     "🧪",
-                    "Regulate",
+                    "Reg",
                     f"drop {_num(effective_dropout)} wd {_num(effective_weight_decay)} "
                     f"tok {_num(effective_token_dropout)} "
                     f"dp {_num(effective_drop_path)} jit {_num(args.jitter_frac)} "
@@ -4029,7 +4028,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 (
                     "🎯",
-                    "Select",
+                    "Best",
                     f"{best_metric_name}"
                     + (f"@{near_k}" if best_metric_name == "val_mae_near" else "")
                     + f" · ema {_num(args.ema_decay)} · minΔ {_num(args.min_delta)}"
@@ -4044,7 +4043,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 (
                     "💻",
-                    "Compute",
+                    "Device",
                     device_desc,
                 ),
             ],

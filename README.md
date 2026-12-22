@@ -560,7 +560,7 @@ NEAR_K=11                                                 # đặt bằng giá t
   --seed 42
 ```
 
-> 📦 Nên thu khoảng **25k frame** — tương đương **~1.000 giây** video ở 25 fps, tức **~190 episode** nếu mỗi episode ~5 s.
+> 📦 Nên thu khoảng **25k frame** — tương đương **~1.000 giây** video ở 25 fps, tức **~200 episode** nếu mỗi episode ~5 s.
 
 </details>
 <br>
@@ -623,7 +623,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--patience` | `15` (`0` khi overfit) | `12` | patience cho early stopping — số epoch chờ trước khi dừng sớm; `0` là tắt. Đặt ≈ 0.4 × `--epochs` để không dừng khi lịch cosine còn cao |
 | `--min-delta` | `0.0` | `0.005` | Cải thiện **tương đối** tối thiểu để tính là best mới (`0.005` = 0.5%). Chặn nhiễu val reset patience và export nhầm checkpoint may mắn; `0` = hành vi cũ (`<` tuyệt đối) |
 | `--min-epochs` | `10` | `19` | Số epoch tối thiểu trước khi early stopping có thể kích hoạt (≈ 0.6 × `--epochs`) |
-| `--max-minutes` | `0.0` (không giới hạn) | `90` | Giới hạn thời gian chạy (phút) để dừng êm trước trần session Kaggle; `0` là tắt |
+| `--max-minutes` | `0.0` (không giới hạn) | `90` | Ngân sách thời gian (phút) cho một lần train: hết giờ thì dừng **êm**, vẫn lưu `last.pt` và xuất ONNX (khác bị Kaggle kill giữa chừng); `0` là tắt |
 | `--val-every` | `1` | `1` | Chạy validation mỗi N epoch |
 | `--log-every` | `5` | `1` | In dòng log huấn luyện mỗi N epoch |
 | `--viz-every` | `10` | `5` | Lưu biểu đồ quỹ đạo/đường cong mỗi N epoch |

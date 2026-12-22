@@ -22,7 +22,7 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
   `[EMA HINT]` (`--ema-decay` lệch quá 0.002 so với `1 − 1/steps_per_epoch`), và
   `[EARLY-STOP HINT]` (dừng sớm khi LR còn > 20% base).
 - **Log train gọn lại**: thay 4 dòng tag (`[CONFIG]`/`[DEVICE]`/`[REGULARIZATION]`/`[LR SCHEDULE]`) bằng
-  panel `🦾 ACT TRAIN` 7 dòng; bảng epoch chỉ còn `ep/time/trL1/KL/val°/near/best@ep src` (bỏ breakdown
+  panel `🦾 ACT TRAIN` 7 dòng; bảng epoch chỉ còn `ep/time/trL1/KL c/r/val°/near/best@ep src` (bỏ breakdown
   `d/g/v/io`, `ValL1`, chi tiết ema/raw); panel `🏁 TRAIN DONE` thay dòng `[DONE]`; thêm `[PARAMS]` chỉ in
   các cờ khác default. Layout cố định 79 cột để không wrap trong `docker compose exec` (non-TTY).
 
