@@ -199,8 +199,6 @@ vào **một cột `G-V-S`** ứng với GPIO của khớp (`D14`, `D27`, `D26`,
 > [!WARNING]
 > * Jumper chỉ **chọn đường điện áp**, không làm nguồn khoẻ hơn. Khi chạy 4 servo vẫn cần nguồn `5V` ngoài
 >   đủ dòng (khuyến nghị từ `2A`), không trông vào cổng USB của laptop.
-> * Nếu cấp nguồn `5V` ngoài **trực tiếp vào chân `V` và `G`**, hãy **tháo hẳn jumper** để hai nguồn không đấu
->   song song. `GND` vẫn phải chung.
 > * Sau khi chuyển, mọi chân `V` đều là `5V`: không cắm module chỉ chịu `3V3` vào hàng này.
 
 ### 3. Camera IP từ điện thoại và khu vực làm việc
