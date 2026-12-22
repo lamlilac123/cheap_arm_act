@@ -158,7 +158,7 @@ train: ## Run full AMP + EMA ACT training and self-contained ONNX export
 		--onnx-out src/vla_arm_nodes/models/cheap_arm_act.onnx \
 		--visuals-dir runs/visuals \
 		--cache-in-ram \
-		--epochs 55 \
+		--epochs 31 \
 		--batch-size 64 \
 		--lr 2e-4 \
 		--backbone-lr-scale 0.1 \
@@ -179,11 +179,12 @@ train: ## Run full AMP + EMA ACT training and self-contained ONNX export
 		--vel-weight 0.08 \
 		--near-k "$$near_k" \
 		--best-metric val_mae_near \
-		--ema-decay 0.995 \
+		--ema-decay 0.997 \
 		--eval-source both \
-		--patience 15 \
-		--min-epochs 25 \
-		--max-minutes 480 \
+		--patience 12 \
+		--min-epochs 19 \
+		--min-delta 0.005 \
+		--max-minutes 90 \
 		--val-every 1 \
 		--log-every 1 \
 		--viz-every 5 \

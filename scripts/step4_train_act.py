@@ -3086,6 +3086,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=("both", "ema", "raw"),
     )
     parser.add_argument("--patience", type=int, default=15)
+    parser.add_argument(
+        "--min-delta",
+        type=float,
+        default=0.0,
+        help=(
+            "Relative improvement a val metric must beat the incumbent best by to "
+            "count as a new best (e.g. 0.005 = 0.5%%). Guards small val sets where "
+            "val noise (~0.3-1%% of the metric) otherwise resets --patience and "
+            "exports a lucky checkpoint. 0 = old strict-less-than behaviour."
+        ),
+    )
     parser.add_argument("--min-epochs", type=int, default=10)
     parser.add_argument("--max-minutes", type=float, default=0.0)
     parser.add_argument("--no-bn-recalib", action="store_true")
@@ -3319,6 +3330,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         viz_aug = cpu_aug_module
     train_cpu_aug = None if (is_overfit or use_gpu_aug) else cpu_aug_module
+    if (not is_overfit) and (not use_gpu_aug) and float(args.cutout_prob) > 0.0:
+        print(
+            "[AUG HINT] CPU augmentation (--cpu-aug or CPU-only host) uses "
+            "RobotArmAugmenter, which implements no micro-cutout step: "
+            "--cutout-prob has NO effect on this path (GPU-batch aug only)."
+        )
     use_gpu_norm = device.type == "cuda"
 
     train_num_workers = resolve_safe_num_workers(
@@ -3539,6 +3556,15 @@ def main(argv: list[str] | None = None) -> int:
         f"freeze_bb_ep={freeze_ep} | ema={args.ema_decay:g} | eval={eval_source} | "
         f"patience={patience} | steps/ep={steps_per_epoch}"
     )
+    if patience > 0:
+        ema_window = 1.0 / max(1e-9, 1.0 - float(args.ema_decay))
+        recommended_ema = min(0.999, max(0.995, 1.0 - 1.0 / max(1, steps_per_epoch)))
+        if abs(float(args.ema_decay) - recommended_ema) > 2e-3:
+            print(
+                f"[EMA HINT] ema={args.ema_decay:g} -> window ~{ema_window:.0f} steps "
+                f"({ema_window / max(1, steps_per_epoch):.2f} epoch); target is ~1 epoch "
+                f"for steps/ep={steps_per_epoch} -> use --ema-decay {recommended_ema:.4f}"
+            )
 
     model: nn.Module = ACTPolicy(
         num_joints=num_joints,
@@ -3852,6 +3878,7 @@ def main(argv: list[str] | None = None) -> int:
     early_stopped_reason: str | None = None
 
     try:
+        kl_inert_warned = False
         for epoch in range(start_epoch, epochs):
             t_ep0 = time.perf_counter()
             model.train()
@@ -4123,7 +4150,11 @@ def main(argv: list[str] | None = None) -> int:
 
                 val_mae = float(val_res["val_mae"])
                 curr_metric = float(val_res[best_metric_name])
-                is_best = curr_metric < best_metric_value
+                min_delta = max(0.0, float(args.min_delta))
+                if math.isfinite(best_metric_value):
+                    is_best = curr_metric < best_metric_value * (1.0 - min_delta)
+                else:
+                    is_best = True
                 if val_mae < best_val_mae:
                     best_val_mae = val_mae
                 if is_best:
@@ -4169,6 +4200,22 @@ def main(argv: list[str] | None = None) -> int:
             train_l1_w_val = float(ep_l1_w_sum.item()) / denom
             train_kl_val = float(ep_kl_sum.item()) / denom
             train_kl_raw_val = float(ep_kl_raw_sum.item()) / denom
+            if (not kl_inert_warned) and float(args.kl_free_bits) > 0.0:
+                latent_dim_eff = int(
+                    getattr(getattr(model, "_orig_mod", model), "latent_dim", 32)
+                )
+                kl_floor = float(args.kl_free_bits) * float(latent_dim_eff)
+                if abs(train_kl_val - kl_floor) <= 1e-3 * max(1.0, kl_floor):
+                    kl_inert_warned = True
+                    print(
+                        f"[KL INERT] kl_clamped={train_kl_val:.4f} == latent_dim * "
+                        f"kl_free_bits ({latent_dim_eff} x {args.kl_free_bits:g} = "
+                        f"{kl_floor:.4f}). The free-bits clamp is binding, so "
+                        f"d(KL)/d(theta) = 0: --kl-weight and --kl-warmup-epochs have "
+                        f"NO effect in this regime and the CVAE latent is unused "
+                        f"(inference hard-codes z=0). Lower --kl-free-bits "
+                        f"(e.g. 0.005 or 0.0) if you want the KL term to matter."
+                    )
             record = {
                 "epoch": epoch + 1,
                 "lr": round(float(optimizer.param_groups[-1]["lr"]), 8),
@@ -4221,6 +4268,16 @@ def main(argv: list[str] | None = None) -> int:
                 early_stopped_reason = (
                     f"EarlyStopping (no {best_metric_name} gain for {patience} epochs)"
                 )
+                lr_now = float(optimizer.param_groups[-1]["lr"])
+                lr_frac = lr_now / max(1e-12, float(args.lr))
+                if lr_frac > 0.20:
+                    print(
+                        f"[EARLY-STOP HINT] stopping at lr={lr_now:.2e} "
+                        f"({lr_frac * 100:.0f}% of base LR): the cosine schedule has not "
+                        f"annealed, so the exported weights are not fully polished. "
+                        f"Prefer a smaller --epochs (so the cosine ends inside the run), "
+                        f"or a larger --patience / --min-epochs."
+                    )
             elif max_minutes > 0.0 and elapsed_min >= max_minutes:
                 early_stopped_reason = (
                     f"TimeBudget reached ({elapsed_min:.1f} >= {max_minutes:.1f} min)"
