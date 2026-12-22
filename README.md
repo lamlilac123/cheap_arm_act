@@ -172,7 +172,38 @@ Tất cả khớp dùng LEDC PWM `50 Hz`, 14-bit, **`500–2500 us`**.
 | **LED trạng thái** | `GPIO_NUM_2` | LED xanh trên board (SÁNG = hoạt động, `5 Hz` = watchdog giữ vị trí) | — | — |
 | **Liên kết serial** | `UART_NUM_0` | USB-UART (`115200 baud`, 8N1) | — | — |
 
-### 2. Camera IP từ điện thoại và khu vực làm việc
+### 2. Board mở rộng: cắm servo và chọn 5V cho hàng `V`
+
+Cắm ESP32 lên board mở rộng (đúng chiều, nhãn chân trên ESP32 khớp với nhãn trên board). Mỗi servo cắm gọn
+vào **một cột `G-V-S`** ứng với GPIO của khớp (`D14`, `D27`, `D26`, `D25`):
+
+| Hàng | Dây SG90 | Chức năng |
+| :-: | :-- | :-- |
+| `G` | Nâu | GND |
+| `V` | Đỏ | Nguồn servo |
+| `S` | Cam / vàng | Tín hiệu PWM |
+
+<p align="center"><img src="docs/wiring/esp32_servo_jumper.jpg" alt="ESP32 trên board mở rộng, một servo cắm theo cột G-V-S, mũi tên đỏ chỉ vào jumper chọn điện áp" width="420"></p>
+
+**Chuyển jumper sang 5V.** Jumper màu vàng (mũi tên đỏ) chọn điện áp cho **toàn bộ hàng `V`**, nằm ở cụm
+3 chân `5V - V - 3V3`. Mặc định jumper nối cặp `V - 3V3`, không phù hợp để nuôi servo (SG90 cần `4.8-5V`).
+
+<p align="center"><img src="docs/wiring/jumper_cap.jpg" alt="Jumper màu vàng tháo rời" width="160"></p>
+
+1. **Ngắt toàn bộ nguồn** (USB và nguồn ngoài), tháo servo.
+2. Rút jumper khỏi cặp `V - 3V3`.
+3. Cắm jumper vào cặp `5V - V`. Đối chiếu chữ in trên board, vì mỗi loại board có thể xếp chân khác nhau.
+4. Cấp nguồn lại và đo giữa hàng `V` và `G` bằng đồng hồ: khoảng **`5V`** là đúng.
+5. Ngắt nguồn, cắm servo, rồi cấp nguồn lại.
+
+> [!WARNING]
+> * Jumper chỉ **chọn đường điện áp**, không làm nguồn khoẻ hơn. Khi chạy 4 servo vẫn cần nguồn `5V` ngoài
+>   đủ dòng (khuyến nghị từ `2A`), không trông vào cổng USB của laptop.
+> * Nếu cấp nguồn `5V` ngoài **trực tiếp vào chân `V` và `G`**, hãy **tháo hẳn jumper** để hai nguồn không đấu
+>   song song. `GND` vẫn phải chung.
+> * Sau khi chuyển, mọi chân `V` đều là `5V`: không cắm module chỉ chịu `3V3` vào hàng này.
+
+### 3. Camera IP từ điện thoại và khu vực làm việc
 
 **📷 Chỉ dùng camera IP (không dùng webcam USB).**
 Camera cục bộ `/dev/video*` bị schema từ chối có chủ đích. Cài **IP Camera Lite** (iOS) hoặc ứng dụng
@@ -945,7 +976,8 @@ cheap_arm_act/
 │
 ├── docs/                        # Ảnh/GIF cho README
 │   ├── demo.gif                 #   video demo chạy thật
-│   └── assembly/*.jpg           #   ảnh minh hoạ lắp ráp (base/shoulder/elbow/gripper)
+│   ├── assembly/*.jpg           #   ảnh minh hoạ lắp ráp (base/shoulder/elbow/gripper)
+│   └── wiring/*.jpg             #   ảnh nối servo và jumper trên board mở rộng
 │
 ├── firmware/                    # Firmware ESP32 thuần ESP-IDF / FreeRTOS
 │   ├── platformio.ini           #   board esp32dev, framework espidf
