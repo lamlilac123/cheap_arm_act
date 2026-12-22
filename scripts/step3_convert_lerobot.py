@@ -220,7 +220,7 @@ def compute_train_only_stats(
     output_dir: Path,
     train_episode_indices: list[int],
 ) -> dict[str, Any]:
-    """Compute normalization statistics strictly from train split Parquet episodes."""
+    """Compute shared state/action normalization statistics from train split only."""
     if not train_episode_indices:
         raise ValueError("Cannot compute train-only stats with empty train split")
 
@@ -244,19 +244,33 @@ def compute_train_only_stats(
     all_states = np.concatenate(state_chunks, axis=0)
     all_actions = np.concatenate(action_chunks, axis=0)
 
-    state_stats = _compute_array_stats(all_states)
-    action_stats = _compute_array_stats(all_actions)
+    if all_states.shape[1] != all_actions.shape[1]:
+        raise ValueError(
+            "Shared state/action normalization requires matching joint counts, got "
+            f"state={all_states.shape[1]} vs action={all_actions.shape[1]}"
+        )
+
+    # Shared State-Action Normalization: both vectors measure the same physical
+    # quantity (joint angle) per corresponding joint, so a single mean/std pair is
+    # fitted on the pooled (2 * N, D) train-only array. This makes z(state) ==
+    # z(action) whenever action == state (robot stationary), removing any
+    # artificial statistical offset the model would otherwise have to compensate.
+    pooled = np.concatenate([all_states, all_actions], axis=0)
+    shared_stats = _compute_array_stats(pooled)
 
     return {
         "computed_on": "train_only",
+        "stats_mode": "shared_state_action",
         "num_train_episodes": len(train_episode_indices),
         "num_train_frames": int(all_states.shape[0]),
-        "observation.state": state_stats,
-        "action": action_stats,
-        "state_mean": state_stats["mean"],
-        "state_std": state_stats["std"],
-        "action_mean": action_stats["mean"],
-        "action_std": action_stats["std"],
+        "observation.state": {
+            key: list(values) for key, values in shared_stats.items()
+        },
+        "action": {key: list(values) for key, values in shared_stats.items()},
+        "state_mean": shared_stats["mean"],
+        "state_std": shared_stats["std"],
+        "action_mean": shared_stats["mean"],
+        "action_std": shared_stats["std"],
     }
 
 
