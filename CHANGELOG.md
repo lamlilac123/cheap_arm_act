@@ -10,10 +10,28 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 ### Thay đổi
 
-- **EMA decay mặc định cho train full: `0.999` → `0.995`** (áp dụng cho cả lệnh Kaggle trong README và
-  `make train`). ONNX xuất ra chính trọng số EMA, nên cửa sổ EMA nên xấp xỉ **một epoch**: `0.995` (~200 bước)
-  phù hợp dataset nhỏ — phần lớn người dùng; `0.999` (~1000 bước) làm trọng số EMA bị trễ và model xuất ra kém hơn.
-  Nếu dataset lớn (`steps/ep ≥ 300`, xem dòng log đầu tiên) thì nâng lại `0.999`.
+- **Mặc định train full chọn theo tổng optimizer step thay vì epoch**: `--epochs 31`, `--min-epochs 19`,
+  `--patience 12`, `--ema-decay 0.997`, `--max-minutes 90` (README + `make train`). `steps/ep` phụ thuộc
+  số frame nên một con số epoch cố định cho ra lượng cập nhật rất khác nhau giữa các dataset.
+- **Thêm `--min-delta`** (mặc định `0.0` = hành vi cũ): chỉ tính best mới khi metric tốt hơn ≥ delta
+  tương đối. Trước đây `is_best = curr < best` tuyệt đối nên nhiễu val (~0.5%) reset `--patience` và có
+  thể export nhầm checkpoint may mắn.
+- **Bốn cảnh báo chẩn đoán mới** cho các trường hợp tham số mất tác dụng:
+  `[KL INERT]` (clamp free-bits bão hoà ⇒ gradient KL = 0 ⇒ `--kl-weight`/`--kl-warmup-epochs` vô hiệu),
+  `[AUG HINT]` (`--cutout-prob` không tồn tại trên đường CPU augmentation),
+  `[EMA HINT]` (`--ema-decay` lệch quá 0.002 so với `1 − 1/steps_per_epoch`), và
+  `[EARLY-STOP HINT]` (dừng sớm khi LR còn > 20% base).
+- **Log train gọn lại**: thay 4 dòng tag (`[CONFIG]`/`[DEVICE]`/`[REGULARIZATION]`/`[LR SCHEDULE]`) bằng
+  panel `🦾 ACT TRAIN` 7 dòng; bảng epoch chỉ còn `ep/time/trL1/KL c/r/val°/near/best@ep src` (bỏ breakdown
+  `d/g/v/io`, `ValL1`, chi tiết ema/raw); panel `🏁 TRAIN DONE` thay dòng `[DONE]`; thêm `[PARAMS]` chỉ in
+  các cờ khác default. Layout cố định 79 cột để không wrap trong `docker compose exec` (non-TTY).
+
+- **EMA decay mặc định cho train full: `0.999` → `0.997`** (áp dụng cho cả lệnh Kaggle trong README và
+  `make train`). ONNX xuất ra chính trọng số EMA, nên cửa sổ EMA phải xấp xỉ **một epoch**:
+  `decay ≈ 1 − 1/steps_per_epoch` (`steps/ep ≈ 390` → `0.997`; `steps/ep ≈ 200` → `0.995`; `steps/ep ≥ 1000`
+  → `0.999`). Giá trị cũ `0.999` (~1000 bước) làm trọng số EMA bị trễ trên dataset nhỏ và model xuất ra kém hơn.
+  Script in `[EMA HINT]` khi giá trị truyền lệch quá `0.002` so với công thức trên — xem `steps/ep` ở panel
+  `🦾 ACT TRAIN` để chọn.
 
 ---
 
