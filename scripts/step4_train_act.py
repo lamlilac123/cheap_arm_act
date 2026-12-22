@@ -60,6 +60,7 @@ import random
 import shutil
 import sys
 import time
+import unicodedata
 from typing import Any, Iterator
 
 import cv2
@@ -113,6 +114,156 @@ DEFAULT_TOKEN_DROPOUT_FULL: float = 0.10
 DEFAULT_DROP_PATH_FULL: float = 0.10
 DEFAULT_EMA_DECAY: float = 0.995
 MAX_CONSECUTIVE_NONFINITE: int = 20
+
+# ────────────────────── console formatting (log layout) ──────────────────────
+# Total layout budget is 79 columns: fits an 80-col non-TTY `docker compose exec`
+# (where shutil.get_terminal_size falls back to 80), an 80-col SSH shell and the
+# wide Kaggle notebook console alike. Widening it would wrap in `make train`.
+PANEL_W: int = 79
+# ep, time, trL1, KL/clamped, val°, near<k>, best  -> sum 57 + 3*7 + 1 = 79
+EP_COLS: tuple[int, ...] = (7, 6, 7, 11, 7, 7, 12)
+# total = sum(cols) + 3*n + 1 (two border chars + n-1 separators + n*2 padding)
+assert sum(EP_COLS) + 3 * len(EP_COLS) + 1 == PANEL_W, "EP_COLS/PANEL_W out of sync"
+
+
+def _human_int(value: float) -> str:
+    """Compact count for logs: 28634 -> '28.6k', 10304 -> '10.3k'."""
+    v = float(value)
+    if abs(v) < 1000.0:
+        return f"{int(round(v))}"
+    if abs(v) < 1_000_000.0:
+        return f"{v / 1000.0:.1f}k"
+    return f"{v / 1_000_000.0:.2f}M"
+
+
+def _human_dur(seconds: float) -> str:
+    """Compact duration: 43 -> '43s', 431 -> '7m11s', 4200 -> '1h10m'."""
+    s = max(0.0, float(seconds))
+    if s < 60.0:
+        return f"{s:.0f}s"
+    if s < 3600.0:
+        return f"{int(s // 60)}m{int(s % 60):02d}s"
+    return f"{int(s // 3600)}h{int((s % 3600) // 60):02d}m"
+
+
+def _num(value: float, fmt: str = "g") -> str:
+    """Format a numeric flag/metric compactly (0.2 stays '0.2', 1.0 -> '1')."""
+    return f"{float(value):{fmt}}"
+
+
+def _dw(text: str) -> int:
+    """Terminal display width: wide/fullwidth glyphs and emoji count as 2."""
+    width = 0
+    for ch in text:
+        if ch in "\ufe0e\ufe0f\u200d" or unicodedata.combining(ch):
+            continue
+        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return width
+
+
+def _pad(text: str, width: int, align: str = "l") -> str:
+    """Pad to a display width (not a codepoint count)."""
+    gap = max(0, width - _dw(text))
+    return (" " * gap + text) if align == "r" else (text + " " * gap)
+
+
+def _clip(text: str, width: int) -> str:
+    """Truncate to a display width, adding an ellipsis only when cut."""
+    if _dw(text) <= width:
+        return text
+    out = ""
+    for ch in text:
+        if _dw(out + ch) > width - 1:
+            break
+        out += ch
+    return out + "…"
+
+
+def _panel(title: str, rows: list[tuple[str, str, str]]) -> str:
+    """Rounded panel; rows are (icon, label, value) tuples."""
+    head = f"╭─ {title} "
+    top = head + "─" * max(1, PANEL_W - 1 - _dw(head)) + "╮"
+    inner = PANEL_W - 4
+    body: list[str] = []
+    for icon, label, value in rows:
+        lead = _pad(_clip(f"{icon} {label}", 12), 13)
+        body.append("│ " + _pad(_clip(lead + value, inner), inner) + " │")
+    return "\n".join([top, *body, "╰" + "─" * (PANEL_W - 2) + "╯"])
+
+
+def _ep_border(part: str) -> str:
+    """Border of the per-epoch table: 'top' | 'mid' | 'bot'."""
+    chunks = ["─" * (w + 2) for w in EP_COLS]
+    if part == "top":
+        return "╭" + "┬".join(chunks) + "╮"
+    if part == "mid":
+        return "├" + "┼".join(chunks) + "┤"
+    return "╰" + "┴".join(chunks) + "╯"
+
+
+def _ep_row(cells: list[tuple[str, str]]) -> str:
+    """One row of the per-epoch table; cells are (text, 'l'|'r')."""
+    parts: list[str] = []
+    for (text, align), width in zip(cells, EP_COLS):
+        parts.append(" " + _pad(_clip(text, width), width, align) + " ")
+    return "│" + "│".join(parts) + "│"
+
+
+def _ep_header(near_k: int) -> str:
+    """Column header of the per-epoch table."""
+    return _ep_row(
+        [
+            ("ep", "l"),
+            ("time", "r"),
+            ("trL1", "r"),
+            ("KL/clamped", "r"),
+            ("val°", "r"),
+            (f"near{near_k}", "r"),
+            ("best@ep src", "l"),
+        ]
+    )
+
+
+def _wrap_tokens(tokens: list[str], width: int, indent: str = "") -> str:
+    """Wrap a token list on spaces only (never split a flag in half)."""
+    lines: list[str] = []
+    line = ""
+    for tok in tokens:
+        if len(tok) > width:
+            tok = _clip(tok, width)
+        candidate = f"{line} {tok}" if line else tok
+        if line and len(candidate) > width:
+            lines.append(line)
+            line = tok
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+    return ("\n" + indent).join(lines)
+
+
+def _non_default_flags(args: Any, skip: tuple[str, ...]) -> list[str]:
+    """Flags that differ from their argparse default (drops log noise)."""
+    defaults = vars(parse_args([]))
+    out: list[str] = []
+    for key in sorted(vars(args)):
+        if key in skip:
+            continue
+        cur = getattr(args, key)
+        ref = defaults.get(key, cur)
+        if isinstance(cur, float) and isinstance(ref, (int, float)):
+            if abs(float(cur) - float(ref)) < 1e-12:
+                continue
+        elif cur == ref:
+            continue
+        flag = f"--{key.replace('_', '-')}"
+        if isinstance(cur, bool) and cur:
+            out.append(flag)
+        elif isinstance(cur, float):
+            out.append(f"{flag}={_num(cur)}")
+        else:
+            out.append(f"{flag}={cur}")
+    return out
 
 
 def seed_everything(seed: int) -> None:
@@ -3375,11 +3526,11 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     print(
-        f"[CONFIG] Source={settings['config_source']} | Mode={'overfit' if is_overfit else 'full'} | "
-        f"Train={len(train_episodes)} eps ({len(train_dataset)} frames) | "
-        f"Val={len(val_episodes)} eps ({len(val_dataset)} frames) | "
-        f"Img={img_width}x{img_height} | Obs={n_obs_steps} | Chunk={chunk_size} | "
-        f"Joints={num_joints} ({','.join(joint_names)})"
+        f"[DATA] {'overfit' if is_overfit else 'full'} · "
+        f"train {len(train_episodes)} ep/{_human_int(len(train_dataset))} fr · "
+        f"val {len(val_episodes)} ep/{_human_int(len(val_dataset))} fr · "
+        f"{img_width}x{img_height} · obs {n_obs_steps} · chunk {chunk_size} · "
+        f"{num_joints}j ({','.join(joint_names)})"
     )
 
     aug_grid_path = output_dir / "aug_sanity_grid.png"
@@ -3423,17 +3574,14 @@ def main(argv: list[str] | None = None) -> int:
             use_scaler = True
         gpu_name = torch.cuda.get_device_name(device)
         vram_gb = torch.cuda.get_device_properties(device).total_memory / (1024.0**3)
-        print(
-            f"[DEVICE] CUDA ({gpu_name}, {vram_gb:.1f} GB, sm_{major}{minor}) | "
-            f"AMP={amp_dtype} | GradScaler={use_scaler} | bs={eff_batch_size} | "
-            f"aug={'GPU-batch' if use_gpu_aug else 'CPU'} | "
-            f"ram_fast={train_dataset._fast_ram_ready} | workers={train_num_workers}"
+        device_desc = (
+            f"{gpu_name[:18]} {vram_gb:.0f}GB sm_{major}{minor} · "
+            f"{str(amp_dtype).replace('torch.', '')}"
+            f"{'+scaler' if use_scaler else ''} · "
+            f"aug {'GPU' if use_gpu_aug else 'CPU'}"
         )
     else:
-        print(
-            f"[DEVICE] CPU | bs={eff_batch_size} | aug=CPU | "
-            f"ram_fast={train_dataset._fast_ram_ready} | workers={train_num_workers}"
-        )
+        device_desc = "CPU · aug CPU"
 
     action_mean = np.asarray(stats["action_mean"], dtype=np.float32)
     action_std = np.maximum(np.asarray(stats["action_std"], dtype=np.float32), 1e-6)
@@ -3546,16 +3694,6 @@ def main(argv: list[str] | None = None) -> int:
                 None if train_dataset.augmenter is not None else train_loader
             )
 
-    print(
-        f"[REGULARIZATION] lr={args.lr:g} (backbone x{args.backbone_lr_scale:g}) | "
-        f"dropout={effective_dropout:g} | wd={effective_weight_decay:g} | "
-        f"token_drop={effective_token_dropout:g} | drop_path={effective_drop_path:g} | "
-        f"state_noise={effective_state_noise:g} | jitter={args.jitter_frac:g} | "
-        f"cutout_p={args.cutout_prob:g} | kl_w={kl_weight:g} (warm {kl_warmup_epochs}ep, fb={args.kl_free_bits:g}) | "
-        f"h_decay={args.horizon_decay:g} | vel_w={vel_weight:g} | near_k={near_k} | "
-        f"freeze_bb_ep={freeze_ep} | ema={args.ema_decay:g} | eval={eval_source} | "
-        f"patience={patience} | steps/ep={steps_per_epoch}"
-    )
     if patience > 0:
         ema_window = 1.0 / max(1e-9, 1.0 - float(args.ema_decay))
         recommended_ema = min(0.999, max(0.995, 1.0 - 1.0 / max(1, steps_per_epoch)))
@@ -3856,11 +3994,74 @@ def main(argv: list[str] | None = None) -> int:
         args.lr, max(0, sched_total_steps - 1), sched_total_steps, warmup_steps
     )
     print(
-        f"[LR SCHEDULE] mode={'reset-cosine' if sched_reset else 'continuous-cosine'} | "
-        f"sched_step={sched_step}/{sched_total_steps} (warm={warmup_steps}) | "
-        f"head_lr: {lr_start_preview:.2e} -> {lr_end_preview:.2e} "
-        f"(backbone x{args.backbone_lr_scale:g})"
+        _panel(
+            "🦾 ACT TRAIN",
+            [
+                (
+                    "📦",
+                    "Data",
+                    f"{len(train_episodes)}ep/{_human_int(len(train_dataset))}fr → "
+                    f"{len(val_episodes)}ep/{_human_int(len(val_dataset))}fr · "
+                    f"{img_width}x{img_height} · chunk {chunk_size} · "
+                    f"obs {n_obs_steps} · {num_joints}j",
+                ),
+                (
+                    "⚙️",
+                    "Optim",
+                    f"bs {eff_batch_size} · {steps_per_epoch}/ep · {epochs} ep · "
+                    f"{_human_int(epochs * steps_per_epoch)} steps · "
+                    f"freeze {freeze_ep}",
+                ),
+                (
+                    "📉",
+                    "Schedule",
+                    f"{'reset' if sched_reset else 'cosine'} · "
+                    f"{lr_start_preview:.1e}→{lr_end_preview:.1e} · "
+                    f"warm {warmup_steps} · bb×{_num(args.backbone_lr_scale)}",
+                ),
+                (
+                    "🧪",
+                    "Regulate",
+                    f"drop {_num(effective_dropout)} wd {_num(effective_weight_decay)} "
+                    f"tok {_num(effective_token_dropout)} "
+                    f"dp {_num(effective_drop_path)} jit {_num(args.jitter_frac)} "
+                    f"cut {_num(args.cutout_prob)} sn {_num(effective_state_noise)}",
+                ),
+                (
+                    "🎯",
+                    "Select",
+                    f"{best_metric_name}"
+                    + (f"@{near_k}" if best_metric_name == "val_mae_near" else "")
+                    + f" · ema {_num(args.ema_decay)} · minΔ {_num(args.min_delta)}"
+                    f" · pat {patience} · eval {eval_source}",
+                ),
+                (
+                    "⚖️",
+                    "KL/loss",
+                    f"kl_w {_num(kl_weight)} warm {kl_warmup_epochs}ep "
+                    f"fb {_num(args.kl_free_bits)} · h_decay "
+                    f"{_num(args.horizon_decay)} · vel_w {_num(vel_weight)}",
+                ),
+                (
+                    "💻",
+                    "Compute",
+                    device_desc,
+                ),
+            ],
+        )
     )
+    _non_default = _non_default_flags(
+        args,
+        skip=("config", "dataset_dir", "output_dir", "visuals_dir", "onnx_out"),
+    )
+    if _non_default:
+        print(
+            "[PARAMS] non-default: "
+            + _wrap_tokens(_non_default, PANEL_W - 4, indent=" " * 22)
+        )
+    print(_ep_border("top"))
+    print(_ep_header(near_k))
+    print(_ep_border("mid"))
 
     curves_png_path = visuals_dir / "learning_curves.png"
     traj_latest_png_path = visuals_dir / "val_trajectories_latest.png"
@@ -3879,6 +4080,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         kl_inert_warned = False
+        # chẩn đoán phát hiện giữa vòng lặp: giữ riêng để không chèn vào giữa bảng
+        notes: list[str] = []
         for epoch in range(start_epoch, epochs):
             t_ep0 = time.perf_counter()
             model.train()
@@ -4021,7 +4224,7 @@ def main(argv: list[str] | None = None) -> int:
                         nf_delta = nf_now - ep_last_nf_checked
                         if nf_delta > 0:
                             consecutive_nonfinite += nf_delta
-                            print(
+                            notes.append(
                                 f"[WARN] {nf_delta} non-finite loss step(s) detected by ep {epoch + 1}, "
                                 f"step {global_step + 1} (total_ep={nf_now}, streak={consecutive_nonfinite}/{MAX_CONSECUTIVE_NONFINITE})."
                             )
@@ -4035,7 +4238,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     if not torch.isfinite(total_loss):
                         consecutive_nonfinite += 1
-                        print(
+                        notes.append(
                             f"[WARN] Non-finite loss detected at ep {epoch + 1}, step {global_step} "
                             f"({consecutive_nonfinite}/{MAX_CONSECUTIVE_NONFINITE}); skipping step."
                         )
@@ -4179,13 +4382,12 @@ def main(argv: list[str] | None = None) -> int:
                     )
             val_s = time.perf_counter() - t_val0
 
-            t_io0 = time.perf_counter()
             nf_ep = int(ep_nonfinite_steps.item()) if use_scaler else 0
             if use_scaler:
                 nf_tail = nf_ep - ep_last_nf_checked
                 if nf_tail > 0:
                     consecutive_nonfinite += nf_tail
-                    print(
+                    notes.append(
                         f"[WARN] {nf_tail} non-finite loss step(s) detected at end of ep {epoch + 1} "
                         f"(total_ep={nf_ep}, streak={consecutive_nonfinite}/{MAX_CONSECUTIVE_NONFINITE})."
                     )
@@ -4207,7 +4409,7 @@ def main(argv: list[str] | None = None) -> int:
                 kl_floor = float(args.kl_free_bits) * float(latent_dim_eff)
                 if abs(train_kl_val - kl_floor) <= 1e-3 * max(1.0, kl_floor):
                     kl_inert_warned = True
-                    print(
+                    notes.append(
                         f"[KL INERT] kl_clamped={train_kl_val:.4f} == latent_dim * "
                         f"kl_free_bits ({latent_dim_eff} x {args.kl_free_bits:g} = "
                         f"{kl_floor:.4f}). The free-bits clamp is binding, so "
@@ -4271,7 +4473,7 @@ def main(argv: list[str] | None = None) -> int:
                 lr_now = float(optimizer.param_groups[-1]["lr"])
                 lr_frac = lr_now / max(1e-12, float(args.lr))
                 if lr_frac > 0.20:
-                    print(
+                    notes.append(
                         f"[EARLY-STOP HINT] stopping at lr={lr_now:.2e} "
                         f"({lr_frac * 100:.0f}% of base LR): the cosine schedule has not "
                         f"annealed, so the exported weights are not fully polished. "
@@ -4357,7 +4559,6 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 last_best_viz_epoch = epoch
 
-            io_s = time.perf_counter() - t_io0
             epoch_dt = time.perf_counter() - t_ep0
             record["epoch_time_s"] = round(epoch_dt, 3)
             with metrics_jsonl_path.open("a", encoding="utf-8") as mf:
@@ -4370,38 +4571,64 @@ def main(argv: list[str] | None = None) -> int:
                 or is_best
                 or early_stopped_reason is not None
             ):
-                star = " *" if is_best else ""
-                bb_tag = " [BB-FRZ]" if freeze_all_bb else ""
                 if should_val:
-                    src_detail = ""
-                    if ema_val_mae is not None and raw_val_mae is not None:
-                        src_detail = f" (ema={ema_val_mae:.3f}, raw={raw_val_mae:.3f})"
                     near_val = val_res.get("val_mae_near")
-                    near_str = (
-                        f" near{near_k}={near_val:.3f}°" if near_val is not None else ""
-                    )
-                    gap = float(val_res["val_l1"]) - train_l1_unw_val
-                    val_str = (
-                        f"ValMAE={val_res['val_mae']:.3f}°{src_detail}{near_str} | "
-                        f"ValL1={val_res['val_l1']:.4f} (gap={gap:+.4f})"
-                    )
+                    val_cell = f"{float(val_res['val_mae']):.3f}"
+                    near_cell = f"{float(near_val):.3f}" if near_val is not None else "–"
+                    src = picked_source[0].upper()
                 else:
-                    val_str = "Val=SKIP"
-                kl_str = (
-                    f"KL={record['train_kl']:.3f}(raw={record['train_kl_raw']:.3f})"
+                    val_cell = near_cell = "–"
+                    src = ""
+                kl_cell = (
+                    f"{record['train_kl']:.3f}/{record['train_kl_raw']:.3f}"
                     if args.kl_free_bits > 0.0
-                    else f"KL={record['train_kl']:.3f}"
+                    else f"{record['train_kl']:.3f}"
                 )
                 print(
-                    f"Ep {epoch + 1:03d}/{epochs:03d} ({epoch_dt:.1f}s "
-                    f"[d={data_s:.1f} g={gpu_s:.1f} v={val_s:.1f} io={io_s:.1f}]){bb_tag} | "
-                    f"TrL1={train_l1_unw_val:.4f} {kl_str} | "
-                    f"{val_str} | Best({best_metric_name})={best_metric_value:.3f}@{best_epoch}({best_weights_source}){star}"
+                    _ep_row(
+                        [
+                            (
+                                f"{epoch + 1}/{epochs}"
+                                + (" F" if freeze_all_bb else ""),
+                                "l",
+                            ),
+                            (_human_dur(epoch_dt), "r"),
+                            (f"{train_l1_unw_val:.4f}", "r"),
+                            (kl_cell, "r"),
+                            (val_cell, "r"),
+                            (near_cell, "r"),
+                            (
+                                f"{best_metric_value:.3f}@{best_epoch} {src}"
+                                + ("★" if is_best else ""),
+                                "l",
+                            ),
+                        ]
+                    )
                 )
 
+            # ghi chú chỉ in khi bảng còn tiếp (epoch giữa) — epoch cuối để flush sau
+            # khi đã đóng bảng, nhờ vậy note không nằm lọt trong khung
+            if notes and early_stopped_reason is None and (epoch + 1) < epochs:
+                for _note in notes:
+                    print(_note)
+                notes.clear()
+                print(_ep_border("mid"))
+
             if early_stopped_reason is not None:
-                print(f"[STOP] {early_stopped_reason} at epoch {epoch + 1}.")
+                print(_ep_border("bot"))
                 break
+
+        if early_stopped_reason is None:
+            print(_ep_border("bot"))
+        for _note in notes:
+            print(_note)
+        notes.clear()
+        if early_stopped_reason is not None:
+            print(
+                f"🏁 {early_stopped_reason} → stop at epoch "
+                f"{last_completed_epoch + 1}/{epochs} "
+                f"({_human_dur(time.perf_counter() - run_start_wall)})"
+            )
 
         save_training_curves(
             history=history,
@@ -4542,8 +4769,32 @@ def main(argv: list[str] | None = None) -> int:
 
         total_min = (time.perf_counter() - run_start_wall) / 60.0
         print(
-            f"\n[DONE in {total_min:.1f} min] Best {best_metric_name}={best_metric_value:.4f} deg "
-            f"@ epoch {best_epoch} ({best_weights_source}) | Visuals={visuals_dir} | ONNX={onnx_out}"
+            "\n"
+            + _panel(
+                "🏁 TRAIN DONE",
+                [
+                    (
+                        "⏱",
+                        "Time",
+                        f"{total_min:.1f} min · "
+                        f"{last_completed_epoch + 1}/{epochs} epochs · "
+                        f"{_human_int(global_step)} steps",
+                    ),
+                    (
+                        "🥇",
+                        "Best",
+                        f"{best_metric_value:.4f}° {best_metric_name} @ ep "
+                        f"{best_epoch} ({best_weights_source})",
+                    ),
+                    (
+                        "📉",
+                        "val_mae",
+                        f"{best_eval_mae:.4f}° full-chunk, re-eval of best.pt",
+                    ),
+                    ("📦", "ONNX", str(onnx_out)),
+                    ("👁", "Visuals", str(visuals_dir)),
+                ],
+            )
         )
         return 0
     except KeyboardInterrupt:

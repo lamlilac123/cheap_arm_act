@@ -560,45 +560,7 @@ NEAR_K=11                                                 # đặt bằng giá t
   --seed 42
 ```
 
-> **Vì sao dùng đúng bộ này**
-> - `--near-k` **phải bằng** `exec_chunk_steps` (số bước thực thi mỗi chunk) và chỉ chọn model bằng
->   `--best-metric val_mae_near`: chỉ `near_k` bước đầu của chunk là được robot chạy thật, các bước sau
->   (tới `chunk_size=100`) hầu như không ảnh hưởng hành vi.
-> - `--ema-decay 0.997` (`≈ 1/(1−0.997) = 333` bước ≈ 0.85 epoch khi `steps/ep ≈ 390`): ONNX xuất ra
->   **luôn là trọng số EMA**, nên cửa sổ EMA phải xấp xỉ **một epoch** — `decay ≈ 1 − 1/steps_per_epoch`,
->   kẹp trong `[0.995, 0.999]`. Lấy `steps/ep` ở dòng `[REGULARIZATION]` đầu tiên rồi tra bảng dưới.
->   Script tự in `[EMA HINT]` nếu giá trị bạn truyền lệch quá 0.002 so với mức khuyến nghị.
-> - `--min-epochs 19` + `--patience 12` (= 0.6 và 0.4 của `--epochs 31`): early stopping sớm nhất ở
->   epoch 31, tức lịch cosine đã gần đáy → tránh dừng ở LR còn cao. Nếu nó vẫn dừng sớm ở LR > 20% base,
->   script in `[EARLY-STOP HINT]` để bạn giảm `--epochs` hoặc tăng `--patience`.
-> - `--min-delta 0.005`: chỉ tính là best mới khi metric tốt hơn **≥ 0.5%**. Không có nó, nhiễu val
->   (~0.5% với 26 episode) liên tục reset `--patience` và có thể export nhầm checkpoint may mắn.
->   Với val < 10 episode, nâng lên `0.01`.
-> - `--max-minutes 90`: chặn trần session Kaggle; script dừng **êm**, vẫn lưu `last.pt` và vẫn xuất ONNX
->   (khác với bị Kaggle kill giữa chừng).
-> - `--kl-weight 3.0` + `--kl-free-bits 0.02`: nếu log in `[KL INERT]` (tức `kl_clamped == latent_dim ×
->   free_bits`, clamp bão hoà ⇒ gradient KL = 0) thì `--kl-weight`/`--kl-warmup-epochs` **mất tác dụng** —
->   tăng `kl_weight` không giúp gì. Muốn KL có tác dụng thì **giảm** `--kl-free-bits` (0.005 hoặc 0.0).
->   Lưu ý: inference hard-code `z = 0`, nên latent CVAE là tùy chọn — để nguyên 0.02 là lựa chọn an toàn.
-> - `--state-noise-std 0.02`: sau khi chuẩn hoá state/action **dùng chung** một bộ `mean/std`, nhiễu state nên
->   để mức mặc định (~0.6° ở std≈30°) thay vì 0.03 để không làm lệch cảm biến góc khớp vốn rất giàu thông tin.
-> - `--vel-weight 0.08` + `--horizon-decay 0.05`: làm mượt chunk đầu (11 bước) mà không hy sinh độ chính xác.
-> - **Chọn `--epochs` theo `steps_per_epoch`, không theo cảm giác**: mục tiêu **~12k optimizer step** ở
->   `--batch-size 64` (đo trên dataset 206 episode: val phẳng từ ~5.4k step, best ở ~10.3k step).
->   `steps/ep ≈ train_frames / 64` ⇒ `epochs ≈ 12000 / steps/ep`. Lệnh trên (31 epoch) ứng với ~25k frame.
->
-> | train frames | `steps/ep` @bs64 | `--epochs` (≈12k step) | `--min-epochs` | `--patience` | `--ema-decay` |
-> | :--- | ---: | ---: | ---: | ---: | ---: |
-> | ~35k | 550 | 22 | 13 | 9 | 0.998 |
-> | ~25k | 390 | **31** | **19** | **12** | **0.997** |
-> | ~15k | 234 | 52 | 31 | 21 | 0.996 |
-> | ~8k | 125 | 96 | 58 | 38 | 0.995 |
-> | ~3k (dùng `--batch-size 32`) | 94 | 128 | 77 | 51 | 0.995 |
->
-> Khi `--epochs > 60`, thêm `--val-every 2 --viz-every 20 --save-every 20`: validation tốn ~3.2 s mỗi
-> epoch, tức 15–20% thời gian khi epoch train chỉ ~15 s. Với dataset < 30 episode train, tăng
-> `--dropout 0.30 --token-dropout 0.12 --drop-path 0.12` và **giữ `--eval-source both`** (đừng đổi sang
-> `ema`) — chính nhánh `both` là thứ chọn đúng trọng số raw/EMA ở epoch quan trọng.
+> 📦 Nên thu khoảng **25k frame** — tương đương **~1.000 giây** video ở 25 fps, tức **~190 episode** nếu mỗi episode ~5 s.
 
 </details>
 <br>
@@ -620,7 +582,7 @@ NEAR_K=11                                                 # đặt bằng giá t
 | `--onnx-out` | `control.model_path` (`src/vla_arm_nodes/models/cheap_arm_act.onnx`) | `/kaggle/working/cheap_arm_act_trim4_34k.onnx` | Đường dẫn xuất model ONNX |
 | `--visuals-dir` | `runs/visuals` | `/kaggle/working/runs/visuals_trim4_34k` | Thư mục lưu đường cong huấn luyện và biểu đồ quỹ đạo |
 | `--cache-in-ram` | tắt | bật | Nạp toàn bộ frame vào một buffer `uint8` liên tục trong RAM |
-| `--epochs` | `240` / `60` | `31` | Tổng số epoch huấn luyện — chọn theo `steps/ep` để đạt ~12k optimizer step, xem bảng ở mục *Lệnh huấn luyện đầy đủ* |
+| `--epochs` | `240` / `60` | `31` | Tổng số epoch huấn luyện (`31` ≈ 12k optimizer step) |
 | `--batch-size` | `16` / tự động (`64` nếu VRAM ≥ 7.5 GB, ngược lại `32`; `32` trên CPU) | `64` | Kích thước mini-batch |
 | `--lr` | `2e-4` | `2e-4` | Learning rate gốc cho Transformer head |
 | `--backbone-lr-scale` | `0.1` | `0.1` | Hệ số nhân learning rate cho backbone MobileNetV3-Small |
