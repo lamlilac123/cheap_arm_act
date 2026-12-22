@@ -4574,7 +4574,9 @@ def main(argv: list[str] | None = None) -> int:
                 if should_val:
                     near_val = val_res.get("val_mae_near")
                     val_cell = f"{float(val_res['val_mae']):.3f}"
-                    near_cell = f"{float(near_val):.3f}" if near_val is not None else "–"
+                    near_cell = (
+                        f"{float(near_val):.3f}" if near_val is not None else "–"
+                    )
                     src = picked_source[0].upper()
                 else:
                     val_cell = near_cell = "–"
