@@ -3581,6 +3581,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         device_desc = "CPU · aug CPU"
+    device_desc += (
+        f" · nw {train_num_workers} ram {int(bool(train_dataset._fast_ram_ready))}"
+    )
 
     action_mean = np.asarray(stats["action_mean"], dtype=np.float32)
     action_std = np.maximum(np.asarray(stats["action_std"], dtype=np.float32), 1e-6)
