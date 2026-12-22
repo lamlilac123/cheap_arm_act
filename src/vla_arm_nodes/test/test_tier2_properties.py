@@ -242,6 +242,34 @@ def test_property_protocol_resyncs_past_noise_and_corrupted_header(
     assert bytes(buf) == trailing
 
 
+def test_protocol_sliding_resync_accepts_first_crc_valid_window() -> None:
+    """Pin the documented wire-format limit: a corrupted frame is not always skippable.
+
+    If the corrupted CRC byte happens to equal ``PACKET_HEADER`` (0xAA) and the shifted
+    window it opens is CRC-valid with in-range angle bytes, that window is
+    indistinguishable from a genuine frame, so ``decode_packet`` (correctly) returns it
+    before reaching the following valid packet. CRC-8 alone cannot disambiguate this
+    (~1/256 false-accept); rejecting it would require a length field, a double header or
+    a sequence number in the wire format. Bytes below are the exact CI-falsifying case.
+    """
+    corrupt_payload = [26, 1, 119, 69]
+    corrupt_body = bytes([PACKET_HEADER, *corrupt_payload])
+    corrupt_crc = crc8(corrupt_body) ^ 1  # -> 0xAA, i.e. a second header byte
+    assert corrupt_crc == PACKET_HEADER
+
+    good_frame = encode_packet([114, 178, 100, 162], num_joints=NUM_JOINTS)
+    shifted_window = bytes([corrupt_crc, *good_frame[:4]])
+    assert crc8(shifted_window) == good_frame[4]
+
+    buf = bytearray(corrupt_body + bytes([corrupt_crc]) + good_frame)
+    decoded, consumed = decode_packet(buf, num_joints=NUM_JOINTS)
+    assert decoded == [PACKET_HEADER, 114, 178, 100]
+    # 5 discarded bytes (corrupt header + payload) + 6 bytes of the shifted window.
+    assert consumed == (PACKET_SIZE - 1) + PACKET_SIZE
+    # The genuine packet's trailing CRC byte is left in the stream as noise.
+    assert bytes(buf) == good_frame[-1:]
+
+
 @settings(max_examples=150, deadline=None)
 @given(
     packets=st.lists(_VALID_ANGLE_LIST, min_size=1, max_size=5),
