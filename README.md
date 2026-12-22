@@ -32,7 +32,7 @@ chi phí thấp, chất lượng kỹ thuật chuẩn production.**
 
 </div>
 
-<p align="center"><img src="docs/demo.gif" width="320"></p>
+<p align="center"><img src="docs/demo.gif" alt="Video demo: cánh tay 4-DOF gắp và đặt vật tự hành bằng policy ACT" width="320"></p>
 
 ---
 
