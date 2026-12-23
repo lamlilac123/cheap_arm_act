@@ -22,6 +22,10 @@ make dev-check     # build container + colcon + ruff + mypy + 4-tier pytest
 make shell         # bash trong container
 ```
 
+> Trước khi sửa code (nhất là khi dùng coding agent), đọc `AGENTS.md`: file đó ghim lệnh, contracts,
+> số liệu đã kiểm chứng và danh sách `Open DEFERRED_CALIB` — những mục chưa đo được và hành động bị chặn
+> cho tới khi hiệu chuẩn xong.
+
 | Lệnh | Dùng để |
 | :-- | :-- |
 | `make lint` · `make format` | `ruff check` · tự sửa format |

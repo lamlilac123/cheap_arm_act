@@ -8,6 +8,13 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **`AGENTS.md`** — bản tóm tắt facts cho coding agent: lệnh `make`, layout, contracts (wire / ONNX /
+  dataset), các số liệu đã đối chiếu `robot_config.json` + `firmware/main.cpp`, quyết định và bẫy đã
+  trả giá, cùng danh sách **Open DEFERRED_CALIB** (mục chưa đo được + hành động bị chặn). Chỉ là tài
+  liệu, không thay đổi hành vi runtime.
+
 ### Thay đổi
 
 - **Mặc định train full chọn theo tổng optimizer step thay vì epoch**: `--epochs 31`, `--min-epochs 19`,
