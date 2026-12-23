@@ -976,6 +976,7 @@ lúc thu dữ liệu và lúc triển khai**.
 ```text
 cheap_arm_act/
 ├── README.md                    # Tài liệu cộng đồng và kiến trúc
+├── AGENTS.md                    # Facts cho coding agent: lệnh, contracts, số liệu, quyết định
 ├── Makefile                     # Zero-flag workflow automation (30 target, xem `make help`)
 ├── Dockerfile                   # Multi-stage ROS 2 Humble (base → dev / builder → runtime)
 ├── docker-compose.yml           # Stack dev & CI offline (service: vla_arm)
